@@ -8,6 +8,11 @@ from app.schemas_ranji import (
     RanjiExtractionResponse
 )
 from app.services.ranji import build_ranji
+from app.schemas_classification import (
+    ClassificationRequest,
+    ClassificationResponse,
+)
+from app.services.classification import classify_asset
 
 
 app = FastAPI(
@@ -61,4 +66,18 @@ def create_ranji(request: RanjiExtractionRequest):
         raise HTTPException(
             status_code=503,
             detail=str(error)
+        )
+
+
+@app.post(
+    "/api/v1/classification",
+    response_model=ClassificationResponse,
+)
+def classification(request: ClassificationRequest):
+    try:
+        return classify_asset(request.story)
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=503,
+            detail=str(error),
         )
