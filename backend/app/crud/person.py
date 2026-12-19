@@ -3,6 +3,8 @@ from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 
 from app.models.person import Person
+from app.models.asset import Asset
+from app.models.family_relationship import FamilyRelationship
 from app.schemas.person import PersonCreate, PersonUpdate
 
 
@@ -147,7 +149,37 @@ def delete_person(db: Session, person_id: int):
             detail="Anggota keluarga tidak dapat dihapus karena masih memiliki anak yang terhubung"
         )
 
+    has_family_relationship = db.query(FamilyRelationship).filter(
+        (FamilyRelationship.person_1_id == person_id) |
+        (FamilyRelationship.person_2_id == person_id)
+    ).first()
+    if has_family_relationship:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Anggota keluarga tidak dapat dihapus karena masih "
+                "memiliki relasi keluarga yang terhubung"
+            )
+        )
+
+    has_asset_reference = db.query(Asset).filter(
+        (Asset.pemilik_id == person_id) |
+        (Asset.pengelola_id == person_id)
+    ).first()
+    if has_asset_reference:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Anggota keluarga tidak dapat dihapus karena masih "
+                "terhubung dengan data aset"
+            )
+        )
+
     db.delete(db_person)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
     return db_person

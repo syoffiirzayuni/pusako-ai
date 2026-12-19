@@ -12,6 +12,8 @@ class AssetCreate(BaseModel):
     lokasi: Optional[str] = None
     deskripsi: Optional[str] = None
     pemilik_id: Optional[int] = None
+    pengelola_id: Optional[int] = None
+    asal_usul: Optional[str] = None
     sumber_informasi: Optional[str] = None
 
     @field_validator("kategori")
@@ -44,6 +46,8 @@ class AssetUpdate(BaseModel):
     lokasi: Optional[str] = None
     deskripsi: Optional[str] = None
     pemilik_id: Optional[int] = None
+    pengelola_id: Optional[int] = None
+    asal_usul: Optional[str] = None
     sumber_informasi: Optional[str] = None
     status: Optional[str] = None
 
