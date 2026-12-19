@@ -4,3 +4,5 @@ pydantic
 requests
 python-dotenv
 pytest
+pypdf
+python-docx
