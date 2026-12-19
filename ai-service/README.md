@@ -86,6 +86,29 @@ dan indeks blok asal. Dokumen tanpa kode referensi pada nama berkas, seperti
 dokumen sintesis, memiliki `source_code: null` dan tetap dapat dilacak melalui
 `source_filename`.
 
+## Embedding Referensi untuk Knowledge Base
+
+Pipeline embedding membaca JSON dari `knowledge_base/chunks/` dan menyimpan
+satu JSON per dokumen di `knowledge_base/embeddings/`. Pastikan Ollama berjalan
+dan model tersedia:
+
+```powershell
+ollama pull embeddinggemma
+python -m app.services.embedding
+```
+
+Atur `OLLAMA_BASE_URL` dan `EMBEDDING_MODEL` pada `.env` berdasarkan
+`.env.example`. `OLLAMA_MODEL` tetap digunakan untuk generasi AI dan tidak
+diubah oleh pipeline ini. Batch default berisi 16 chunk dan dapat diubah
+dengan `--batch-size`. API dipanggil dengan `truncate: false`, sehingga input
+yang melampaui context model menghasilkan error, bukan dipotong diam-diam.
+
+Untuk embedding dokumen, pipeline menggunakan format instruksi resmi
+EmbeddingGemma `title: none | text: <teks chunk>` karena chunk tidak memiliki
+judul terpisah. Ukuran vektor diambil dari respons Ollama dan divalidasi antar
+batch/dokumen. Output mempertahankan teks serta metadata chunk dan menambahkan
+`embedding_model`, `embedding_dimensions`, `total_chunks`, dan `created_at`.
+
 ## Contoh Request
 
 {
