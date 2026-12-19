@@ -69,6 +69,23 @@ disimpan sebagai record terurut; halaman kosong atau tanpa teks diberi
 status `empty`. Kegagalan satu file dicatat dalam JSON file itu dan tidak
 menghentikan pemrosesan file lain.
 
+## Chunking Referensi untuk Knowledge Base
+
+Chunking membaca setiap JSON dari `knowledge_base/processed/` dan menyimpan
+satu JSON per dokumen di `knowledge_base/chunks/`. Berkas hasil ekstraksi
+tidak diubah. Jalankan dari folder `ai-service`:
+
+```powershell
+python -m app.services.chunking
+```
+
+Default-nya chunk berukuran hingga 1.000 karakter dengan overlap 150 karakter.
+Nilai tersebut dapat diubah menggunakan `--chunk-size` dan `--chunk-overlap`.
+Chunk PDF tetap berada pada halaman asal; chunk DOCX tetap ditautkan ke jenis
+dan indeks blok asal. Dokumen tanpa kode referensi pada nama berkas, seperti
+dokumen sintesis, memiliki `source_code: null` dan tetap dapat dilacak melalui
+`source_filename`.
+
 ## Contoh Request
 
 {
