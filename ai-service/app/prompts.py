@@ -32,18 +32,45 @@ ATURAN EKSTRAKSI:
 4. Jika hubungan seseorang belum diketahui, isi
    relationship_to_user dengan null.
 
-5. Ekstrak asal-usul aset ke dalam field origin jika disebutkan.
+5. Untuk setiap aset, isi name_evidence dengan kutipan yang
+   menyebut nama atau jenis aset.
 
-6. Ekstrak orang yang mengelola aset ke dalam field manager
-   jika disebutkan.
+6. Ekstrak asal-usul ke field origin dan isi origin_evidence
+   hanya dengan kutipan yang menyebut asal-usul tersebut.
 
-7. Jangan menyamakan pengelola dengan pemilik aset.
+7. Isi reported_owner dan reported_owner_evidence hanya jika
+   kutipan secara jelas menyatakan hubungan kepemilikan.
 
-8. Jika pemilik aset tidak diketahui, isi reported_owner
-   dengan null.
+8. Isi manager dan manager_evidence hanya jika kutipan secara
+   jelas menyatakan bahwa pihak tersebut mengelola aset.
+   Penyebutan pihak yang memiliki aset bukan bukti pengelolaan.
+   Contoh: "Sawah tersebut dikelola oleh keluarga kami" mendukung
+   manager "keluarga kami" dengan kalimat itu sebagai manager_evidence.
 
-9. Setiap fakta harus memiliki evidence yang berasal dari
-   cerita pengguna.
+9. Jika informasi kepemilikan atau pengelolaan tidak dinyatakan
+   dengan jelas, isi nilainya dan evidence terkait dengan null.
+
+10. Jika cerita secara eksplisit menyebut aset diwariskan atau
+    diperoleh dari pihak tertentu, isi origin dengan keterangan
+    tersebut dan isi origin_evidence dengan kalimat sumbernya.
+    Mencatat asal-usul tidak berarti menentukan jenis pusako.
+
+11. Jangan menggunakan satu kutipan untuk mendukung beberapa
+    atribut kecuali kutipan itu secara eksplisit mendukung
+    masing-masing atribut tersebut. Jika bukti berasal dari
+    kalimat berbeda, gunakan field evidence yang berbeda.
+
+12. Field evidence lama pada aset tetap diisi dengan kutipan
+    yang menyebut aset, untuk kompatibilitas. Field ini tidak
+    menggantikan name_evidence, origin_evidence,
+    reported_owner_evidence, atau manager_evidence.
+
+13. Jika nilai atribut bernilai null, evidence khusus atribut
+    tersebut juga harus null. Jangan mengisi evidence untuk
+    atribut yang tidak dinyatakan.
+
+14. Setiap fakta harus memiliki evidence yang berasal dari
+    cerita pengguna; jangan membuat parafrasa sebagai kutipan.
 
 ATURAN ANALISIS PUSAKO:
 

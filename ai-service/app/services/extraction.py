@@ -40,10 +40,12 @@ def extract_story(story: str) -> ExtractionResponse:
                 "content": story
             }
         ],
-        "format": ExtractionResponse.model_json_schema(),
+       "format": ExtractionResponse.model_json_schema(),
         "stream": False,
+        "think": False,
         "options": {
-            "temperature": 0
+            "temperature": 0,
+            "num_predict": 2048
         }
     }
 
