@@ -731,3 +731,251 @@ def test_person_rejects_nonexistent_parent(db):
 
     assert error.value.status_code == 400
     assert "tidak ditemukan" in error.value.detail.lower()
+
+# =====================================
+# EXTERNAL PARENT MAPPING TESTS
+# =====================================
+
+def _external_parent_draft(db, mother_name="Siti"):
+    return _draft(db, {
+        "keluarga": [
+            {
+                "nama": "Anak",
+                "jenis_kelamin": "Laki-laki",
+                "ibu": mother_name,
+                "ayah": None
+            }
+        ],
+        "harta": [],
+        "relationships": []
+    })
+
+
+def test_external_parent_without_candidate_remains_null(db):
+    from app.crud.extraction import (
+        save_extraction_person_mapping,
+        approve_extraction_draft
+    )
+    from app.models.person import Person
+
+    draft = _external_parent_draft(db)
+
+    mapping = ExtractionPersonMappingUpdate(
+        pemetaan_person={
+            "Anak": PersonMappingItem(
+                aksi="buat_baru",
+                jenis_kelamin="Laki-laki"
+            )
+        }
+    )
+
+    saved = save_extraction_person_mapping(
+        db,
+        draft.id,
+        mapping
+    )
+
+    assert saved.pemetaan_person["Anak"]["ibu_person_id"] is None
+
+    approved = approve_extraction_draft(db, draft.id)
+
+    anak = db.query(Person).filter_by(nama="Anak").one()
+
+    assert approved.status == "disetujui"
+    assert anak.ibu_id is None
+    assert anak.ayah_id is None
+
+
+def test_external_parent_single_candidate_requires_selection(db):
+    from app.crud.extraction import save_extraction_person_mapping
+    from app.models.person import Person
+
+    mother = Person(
+        nama="Siti",
+        jenis_kelamin="Perempuan"
+    )
+    db.add(mother)
+    db.commit()
+
+    draft = _external_parent_draft(db)
+
+    # Tidak memilih kandidat harus ditolak.
+    mapping_without_selection = ExtractionPersonMappingUpdate(
+        pemetaan_person={
+            "Anak": PersonMappingItem(
+                aksi="buat_baru",
+                jenis_kelamin="Laki-laki"
+            )
+        }
+    )
+
+    with pytest.raises(HTTPException) as error:
+        save_extraction_person_mapping(
+            db,
+            draft.id,
+            mapping_without_selection
+        )
+
+    assert error.value.status_code == 400
+    assert "Pilih kandidat ibu" in error.value.detail
+
+    # Setelah kandidat dipilih, pemetaan berhasil.
+    mapping_with_selection = ExtractionPersonMappingUpdate(
+        pemetaan_person={
+            "Anak": PersonMappingItem(
+                aksi="buat_baru",
+                jenis_kelamin="Laki-laki",
+                ibu_person_id=mother.id
+            )
+        }
+    )
+
+    saved = save_extraction_person_mapping(
+        db,
+        draft.id,
+        mapping_with_selection
+    )
+
+    assert (
+        saved.pemetaan_person["Anak"]["ibu_person_id"]
+        == mother.id
+    )
+
+
+def test_external_parent_multiple_candidates_can_be_selected(db):
+    from app.crud.extraction import (
+        get_extraction_person_matches,
+        save_extraction_person_mapping,
+        approve_extraction_draft
+    )
+    from app.models.person import Person
+
+    first_mother = Person(
+        nama="Siti",
+        jenis_kelamin="Perempuan"
+    )
+    second_mother = Person(
+        nama="Siti",
+        jenis_kelamin="Perempuan"
+    )
+
+    db.add_all([first_mother, second_mother])
+    db.commit()
+
+    draft = _external_parent_draft(db)
+
+    # Pastikan kedua kandidat dikembalikan.
+    matches = get_extraction_person_matches(
+        db,
+        draft.id
+    )
+
+    candidates = matches["hasil_pencocokan"][0]["kandidat_ibu"]
+
+    candidate_ids = [
+        candidate["id"]
+        for candidate in candidates
+    ]
+
+    assert first_mother.id in candidate_ids
+    assert second_mother.id in candidate_ids
+    assert len(candidates) == 2
+
+    # Pengguna memilih kandidat kedua.
+    mapping = ExtractionPersonMappingUpdate(
+        pemetaan_person={
+            "Anak": PersonMappingItem(
+                aksi="buat_baru",
+                jenis_kelamin="Laki-laki",
+                ibu_person_id=second_mother.id
+            )
+        }
+    )
+
+    save_extraction_person_mapping(
+        db,
+        draft.id,
+        mapping
+    )
+
+    approve_extraction_draft(db, draft.id)
+
+    anak = db.query(Person).filter_by(nama="Anak").one()
+
+    assert anak.ibu_id == second_mother.id
+    assert anak.ibu_id != first_mother.id
+
+
+def test_external_parent_rejects_wrong_gender(db):
+    from app.crud.extraction import save_extraction_person_mapping
+    from app.models.person import Person
+
+    wrong_candidate = Person(
+        nama="Siti",
+        jenis_kelamin="Laki-laki"
+    )
+    db.add(wrong_candidate)
+    db.commit()
+
+    draft = _external_parent_draft(db)
+
+    mapping = ExtractionPersonMappingUpdate(
+        pemetaan_person={
+            "Anak": PersonMappingItem(
+                aksi="buat_baru",
+                jenis_kelamin="Laki-laki",
+                ibu_person_id=wrong_candidate.id
+            )
+        }
+    )
+
+    with pytest.raises(HTTPException) as error:
+        save_extraction_person_mapping(
+            db,
+            draft.id,
+            mapping
+        )
+
+    assert error.value.status_code == 400
+    assert "harus berjenis kelamin Perempuan" in error.value.detail
+
+
+def test_external_parent_is_linked_during_approval(db):
+    from app.crud.extraction import (
+        save_extraction_person_mapping,
+        approve_extraction_draft
+    )
+    from app.models.person import Person
+
+    mother = Person(
+        nama="Siti",
+        jenis_kelamin="Perempuan"
+    )
+    db.add(mother)
+    db.commit()
+
+    draft = _external_parent_draft(db)
+
+    mapping = ExtractionPersonMappingUpdate(
+        pemetaan_person={
+            "Anak": PersonMappingItem(
+                aksi="buat_baru",
+                jenis_kelamin="Laki-laki",
+                ibu_person_id=mother.id
+            )
+        }
+    )
+
+    save_extraction_person_mapping(
+        db,
+        draft.id,
+        mapping
+    )
+
+    approved = approve_extraction_draft(db, draft.id)
+
+    anak = db.query(Person).filter_by(nama="Anak").one()
+
+    assert approved.status == "disetujui"
+    assert anak.ibu_id == mother.id
+    assert anak.ayah_id is None

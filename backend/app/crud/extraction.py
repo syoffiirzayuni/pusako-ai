@@ -109,16 +109,60 @@ def get_extraction_person_matches(db: Session, draft_id: int):
     result = validate_extraction_result(db_draft.hasil_ekstraksi)
     existing_persons = db.query(Person).all()
 
+    family_map = {
+        person.nama.strip().casefold(): person
+        for person in result.keluarga
+    }
+
+    def find_candidates(name):
+        if not name:
+            return []
+
+        normalized = name.strip().casefold()
+
+        return [
+            person for person in existing_persons
+            if person.nama.strip().casefold() == normalized
+        ]
+
+    def serialize_candidates(candidates):
+        return [
+            {
+                "id": person.id,
+                "nama": person.nama,
+                "jenis_kelamin": person.jenis_kelamin,
+                "tanggal_lahir": (
+                    person.tanggal_lahir.isoformat()
+                    if person.tanggal_lahir else None
+                ),
+                "hubungan": person.hubungan
+            }
+            for person in candidates
+        ]
+
     matches = []
 
     for extracted_person in result.keluarga:
-        extracted_name = extracted_person.nama.strip().casefold()
+        candidates = find_candidates(extracted_person.nama)
 
-        candidates = [
-            person
-            for person in existing_persons
-            if person.nama.strip().casefold() == extracted_name
-        ]
+        mother_candidates = []
+        father_candidates = []
+
+        # Cari ibu eksternal jika tidak tercantum
+        # sebagai anggota dalam hasil ekstraksi.
+        if (
+            extracted_person.ibu
+            and extracted_person.ibu.strip().casefold() not in family_map
+        ):
+            mother_candidates = find_candidates(extracted_person.ibu)
+
+        # Cari ayah eksternal jika tidak tercantum
+        # sebagai anggota dalam hasil ekstraksi.
+        if (
+            extracted_person.ayah
+            and extracted_person.ayah.strip().casefold() not in family_map
+        ):
+            father_candidates = find_candidates(extracted_person.ayah)
 
         matches.append({
             "nama_ekstraksi": extracted_person.nama,
@@ -127,19 +171,9 @@ def get_extraction_person_matches(db: Session, draft_id: int):
             "status_pencocokan": (
                 "ditemukan" if candidates else "belum_ditemukan"
             ),
-            "kandidat": [
-                {
-                    "id": person.id,
-                    "nama": person.nama,
-                    "jenis_kelamin": person.jenis_kelamin,
-                    "tanggal_lahir": (
-                        person.tanggal_lahir.isoformat()
-                        if person.tanggal_lahir else None
-                    ),
-                    "hubungan": person.hubungan
-                }
-                for person in candidates
-            ]
+            "kandidat": serialize_candidates(candidates),
+            "kandidat_ibu": serialize_candidates(mother_candidates),
+            "kandidat_ayah": serialize_candidates(father_candidates)
         })
 
     return {
@@ -230,6 +264,92 @@ def save_extraction_person_mapping(
     selected_person_ids = set()
     final_mapping = {}
 
+    def validate_external_parent(
+        parent_name,
+        parent_id,
+        expected_gender,
+        child_name,
+        role
+    ):
+        if not parent_name:
+            if parent_id is not None:
+                raise HTTPException(
+                    400,
+                    f"Pilihan {role} {child_name} tidak relevan "
+                    f"karena nama {role} tidak tersedia"
+                )
+
+            return None
+
+        normalized_parent = parent_name.strip().casefold()
+
+        # Jika orang tua sudah ada dalam hasil ekstraksi,
+        # gunakan pemetaan anggota keluarga biasa.
+        if normalized_parent in family_map:
+            if parent_id is not None:
+                raise HTTPException(
+                    400,
+                    f"{role.capitalize()} {child_name} sudah ada "
+                    "dalam hasil ekstraksi; gunakan pemetaan anggota keluarga"
+                )
+
+            return None
+
+        candidates = [
+            person
+            for person in db.query(Person).all()
+            if person.nama.strip().casefold() == normalized_parent
+        ]
+
+        # Tidak ditemukan kandidat di database.
+        # Relasi akan dibiarkan NULL.
+        if not candidates:
+            if parent_id is not None:
+                raise HTTPException(
+                    404,
+                    f"Kandidat {role} '{parent_name}' tidak ditemukan"
+                )
+
+            return None
+
+        # Ada kandidat sehingga pengguna wajib memilih.
+        if parent_id is None:
+            raise HTTPException(
+                400,
+                f"Pilih kandidat {role} '{parent_name}' "
+                f"untuk anggota {child_name}"
+            )
+
+        selected_parent = (
+            db.query(Person)
+            .filter(Person.id == parent_id)
+            .first()
+        )
+
+        if not selected_parent:
+            raise HTTPException(
+                404,
+                f"Person ID {parent_id} untuk {role} tidak ditemukan"
+            )
+
+        if (
+            selected_parent.nama.strip().casefold()
+            != normalized_parent
+        ):
+            raise HTTPException(
+                400,
+                f"Nama kandidat {role} tidak sesuai dengan hasil ekstraksi"
+            )
+
+        if selected_parent.jenis_kelamin != expected_gender:
+            raise HTTPException(
+                400,
+                f"Kandidat {role} '{selected_parent.nama}' "
+                f"harus berjenis kelamin {expected_gender}"
+            )
+
+        return selected_parent.id
+
     for normalized_name, extracted_person in family_map.items():
         mapping = submitted_mapping[normalized_name]
 
@@ -240,9 +360,11 @@ def save_extraction_person_mapping(
                     f"Person ID wajib diisi untuk {extracted_person.nama}"
                 )
 
-            selected_person = db.query(Person).filter(
-                Person.id == mapping.person_id
-            ).first()
+            selected_person = (
+                db.query(Person)
+                .filter(Person.id == mapping.person_id)
+                .first()
+            )
 
             if not selected_person:
                 raise HTTPException(
@@ -263,7 +385,8 @@ def save_extraction_person_mapping(
             if mapping.person_id in selected_person_ids:
                 raise HTTPException(
                     400,
-                    "Satu Person ID tidak boleh digunakan untuk dua anggota keluarga berbeda"
+                    "Satu Person ID tidak boleh digunakan "
+                    "untuk dua anggota keluarga berbeda"
                 )
 
             selected_person_ids.add(mapping.person_id)
@@ -274,15 +397,19 @@ def save_extraction_person_mapping(
                     400,
                     f"Person ID harus null untuk {extracted_person.nama}"
                 )
+
             gender = (
                 mapping.jenis_kelamin
                 or extracted_person.jenis_kelamin
             )
+
             if not gender:
                 raise HTTPException(
                     400,
-                    f"Jenis kelamin untuk {extracted_person.nama} harus dilengkapi"
+                    f"Jenis kelamin untuk {extracted_person.nama} "
+                    "harus dilengkapi"
                 )
+
             if (
                 mapping.jenis_kelamin
                 and extracted_person.jenis_kelamin
@@ -299,6 +426,60 @@ def save_extraction_person_mapping(
                     )
                 )
 
+        else:
+            raise HTTPException(
+                400,
+                f"Aksi pemetaan {extracted_person.nama} tidak valid"
+            )
+
+        # Validasi pilihan ibu eksternal.
+        ibu_person_id = validate_external_parent(
+            extracted_person.ibu,
+            mapping.ibu_person_id,
+            "Perempuan",
+            extracted_person.nama,
+            "ibu"
+        )
+
+        # Validasi pilihan ayah eksternal.
+        ayah_person_id = validate_external_parent(
+            extracted_person.ayah,
+            mapping.ayah_person_id,
+            "Laki-laki",
+            extracted_person.nama,
+            "ayah"
+        )
+
+        # Mencegah hubungan dengan diri sendiri.
+        if (
+            ibu_person_id is not None
+            and ibu_person_id == mapping.person_id
+        ):
+            raise HTTPException(
+                400,
+                f"{extracted_person.nama} tidak dapat menjadi ibu bagi dirinya sendiri"
+            )
+
+        if (
+            ayah_person_id is not None
+            and ayah_person_id == mapping.person_id
+        ):
+            raise HTTPException(
+                400,
+                f"{extracted_person.nama} tidak dapat menjadi ayah bagi dirinya sendiri"
+            )
+
+        # Ibu dan ayah tidak boleh merupakan orang yang sama.
+        if (
+            ibu_person_id is not None
+            and ibu_person_id == ayah_person_id
+        ):
+            raise HTTPException(
+                400,
+                f"Ibu dan ayah {extracted_person.nama} "
+                "tidak boleh merupakan Person yang sama"
+            )
+
         final_mapping[extracted_person.nama] = {
             "aksi": mapping.aksi,
             "person_id": mapping.person_id,
@@ -310,7 +491,9 @@ def save_extraction_person_mapping(
                 mapping.tanggal_lahir.isoformat()
                 if mapping.tanggal_lahir else None
             ),
-            "hubungan": mapping.hubungan
+            "hubungan": mapping.hubungan,
+            "ibu_person_id": ibu_person_id,
+            "ayah_person_id": ayah_person_id
         }
 
     db_draft.pemetaan_person = final_mapping
@@ -394,27 +577,26 @@ def validate_family_data(result):
     }
 
     for person in family:
-        nama_anak = person.nama.strip().casefold()
+        child_name = person.nama.strip().casefold()
 
         if person.ibu:
-            nama_ibu = person.ibu.strip().casefold()
+            mother_name = person.ibu.strip().casefold()
 
-            if nama_ibu == nama_anak:
+            if mother_name == child_name:
                 raise HTTPException(
                     400,
                     f"{person.nama} tidak dapat menjadi ibu bagi dirinya sendiri"
                 )
 
-            mother = family_map.get(nama_ibu)
+            mother = family_map.get(mother_name)
 
-            if not mother:
-                raise HTTPException(
-                    400,
-                    f"Data ibu {person.ibu} tidak ditemukan dalam hasil ekstraksi"
-                )
-
+            # Jika ibu ditemukan dalam hasil ekstraksi,
+            # validasi jenis kelaminnya.
+            # Jika tidak ditemukan, pencarian dilakukan
+            # ke database pada tahap pemetaan.
             if (
-                mother.jenis_kelamin
+                mother
+                and mother.jenis_kelamin
                 and mother.jenis_kelamin != "Perempuan"
             ):
                 raise HTTPException(
@@ -423,24 +605,19 @@ def validate_family_data(result):
                 )
 
         if person.ayah:
-            nama_ayah = person.ayah.strip().casefold()
+            father_name = person.ayah.strip().casefold()
 
-            if nama_ayah == nama_anak:
+            if father_name == child_name:
                 raise HTTPException(
                     400,
                     f"{person.nama} tidak dapat menjadi ayah bagi dirinya sendiri"
                 )
 
-            father = family_map.get(nama_ayah)
-
-            if not father:
-                raise HTTPException(
-                    400,
-                    f"Data ayah {person.ayah} tidak ditemukan dalam hasil ekstraksi"
-                )
+            father = family_map.get(father_name)
 
             if (
-                father.jenis_kelamin
+                father
+                and father.jenis_kelamin
                 and father.jenis_kelamin != "Laki-laki"
             ):
                 raise HTTPException(
@@ -465,7 +642,8 @@ def validate_saved_person_mapping(db, db_draft, result):
         if db_draft.pemetaan_person:
             raise HTTPException(
                 400,
-                "Pemetaan Person tidak boleh berisi anggota keluarga yang tidak ada dalam hasil ekstraksi"
+                "Pemetaan Person tidak boleh berisi anggota keluarga "
+                "yang tidak ada dalam hasil ekstraksi"
             )
 
         return {}
@@ -484,7 +662,8 @@ def validate_saved_person_mapping(db, db_draft, result):
     if set(saved_mapping.keys()) != set(family_map.keys()):
         raise HTTPException(
             400,
-            "Pemetaan Person tidak sesuai dengan hasil ekstraksi. Simpan ulang pemetaan."
+            "Pemetaan Person tidak sesuai dengan hasil ekstraksi. "
+            "Simpan ulang pemetaan."
         )
 
     person_objects = {}
@@ -503,9 +682,13 @@ def validate_saved_person_mapping(db, db_draft, result):
                     f"Person ID untuk {extracted_person.nama} belum diisi"
                 )
 
-            person = db.query(Person).filter(
-                Person.id == person_id
-            ).with_for_update().populate_existing().first()
+            person = (
+                db.query(Person)
+                .filter(Person.id == person_id)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
 
             if not person:
                 raise HTTPException(
@@ -526,7 +709,8 @@ def validate_saved_person_mapping(db, db_draft, result):
             if person_id in selected_ids:
                 raise HTTPException(
                     400,
-                    "Person ID yang sama dipilih untuk lebih dari satu anggota keluarga"
+                    "Person ID yang sama dipilih untuk lebih dari "
+                    "satu anggota keluarga"
                 )
 
             selected_ids.add(person_id)
@@ -543,6 +727,7 @@ def validate_saved_person_mapping(db, db_draft, result):
                 mapping.get("jenis_kelamin")
                 or extracted_person.jenis_kelamin
             )
+
             if not mapped_gender:
                 raise HTTPException(
                     400,
@@ -582,76 +767,164 @@ def validate_saved_person_mapping(db, db_draft, result):
 # LINK FAMILY RELATIONSHIPS
 # =====================================
 
-def link_family_relationships(result, person_objects):
+def link_family_relationships(
+    db,
+    result,
+    person_objects,
+    saved_mapping
+):
     family_map = {
         person.nama.strip().casefold(): person
         for person in result.keluarga
     }
 
+    normalized_saved = {
+        name.strip().casefold(): value
+        for name, value in saved_mapping.items()
+    }
+
+    def get_external_parent(
+        parent_id,
+        parent_name,
+        expected_gender,
+        child
+    ):
+        if parent_id is None:
+            return None
+
+        parent = (
+            db.query(Person)
+            .filter(Person.id == parent_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+
+        if not parent:
+            raise HTTPException(
+                404,
+                f"Person ID {parent_id} untuk orang tua "
+                f"{child.nama} tidak ditemukan"
+            )
+
+        if (
+            parent_name
+            and parent.nama.strip().casefold()
+            != parent_name.strip().casefold()
+        ):
+            raise HTTPException(
+                400,
+                f"Nama Person yang dipilih sebagai orang tua "
+                f"{child.nama} tidak sesuai"
+            )
+
+        if parent.jenis_kelamin != expected_gender:
+            raise HTTPException(
+                400,
+                f"Jenis kelamin {parent.nama} harus {expected_gender}"
+            )
+
+        return parent
+
     for normalized_name, extracted_person in family_map.items():
         person = person_objects[normalized_name]
+        mapping = normalized_saved[normalized_name]
+
+        # ---------------------------------
+        # HUBUNGAN IBU
+        # ---------------------------------
 
         if extracted_person.ibu:
             mother_key = extracted_person.ibu.strip().casefold()
-            mother = person_objects[mother_key]
 
-            if person.id == mother.id:
-                raise HTTPException(
-                    400,
-                    f"{person.nama} tidak dapat menjadi ibu bagi dirinya sendiri"
+            if mother_key in person_objects:
+                mother = person_objects[mother_key]
+            else:
+                mother = get_external_parent(
+                    mapping.get("ibu_person_id"),
+                    extracted_person.ibu,
+                    "Perempuan",
+                    extracted_person
                 )
 
-            if mother.jenis_kelamin != "Perempuan":
-                raise HTTPException(
-                    400,
-                    f"Jenis kelamin Person {mother.nama} harus Perempuan untuk relasi ibu"
-                )
-
-            if (
-                person.ibu_id is not None
-                and person.ibu_id != mother.id
-            ):
-                raise HTTPException(
-                    409,
-                    (
-                        f"Hubungan ibu {person.nama} sudah terdaftar "
-                        "dan berbeda dengan hasil ekstraksi. "
-                        "Perlu konfirmasi sebelum mengubahnya."
+            # Jika tidak ada kandidat di database,
+            # ibu_id tetap NULL.
+            if mother is not None:
+                if person.id == mother.id:
+                    raise HTTPException(
+                        400,
+                        f"{person.nama} tidak dapat menjadi ibu bagi dirinya sendiri"
                     )
-                )
 
-            person.ibu_id = mother.id
+                if mother.jenis_kelamin != "Perempuan":
+                    raise HTTPException(
+                        400,
+                        f"Jenis kelamin Person {mother.nama} "
+                        "harus Perempuan untuk relasi ibu"
+                    )
+
+                if (
+                    person.ibu_id is not None
+                    and person.ibu_id != mother.id
+                ):
+                    raise HTTPException(
+                        409,
+                        (
+                            f"Hubungan ibu {person.nama} sudah terdaftar "
+                            "dan berbeda dengan hasil ekstraksi. "
+                            "Perlu konfirmasi sebelum mengubahnya."
+                        )
+                    )
+
+                person.ibu_id = mother.id
+
+        # ---------------------------------
+        # HUBUNGAN AYAH
+        # ---------------------------------
 
         if extracted_person.ayah:
             father_key = extracted_person.ayah.strip().casefold()
-            father = person_objects[father_key]
 
-            if person.id == father.id:
-                raise HTTPException(
-                    400,
-                    f"{person.nama} tidak dapat menjadi ayah bagi dirinya sendiri"
+            if father_key in person_objects:
+                father = person_objects[father_key]
+            else:
+                father = get_external_parent(
+                    mapping.get("ayah_person_id"),
+                    extracted_person.ayah,
+                    "Laki-laki",
+                    extracted_person
                 )
 
-            if father.jenis_kelamin != "Laki-laki":
-                raise HTTPException(
-                    400,
-                    f"Jenis kelamin Person {father.nama} harus Laki-laki untuk relasi ayah"
-                )
-
-            if (
-                person.ayah_id is not None
-                and person.ayah_id != father.id
-            ):
-                raise HTTPException(
-                    409,
-                    (
-                        f"Hubungan ayah {person.nama} sudah terdaftar "
-                        "dan berbeda dengan hasil ekstraksi. "
-                        "Perlu konfirmasi sebelum mengubahnya."
+            # Jika tidak ada kandidat di database,
+            # ayah_id tetap NULL.
+            if father is not None:
+                if person.id == father.id:
+                    raise HTTPException(
+                        400,
+                        f"{person.nama} tidak dapat menjadi ayah bagi dirinya sendiri"
                     )
-                )
 
-            person.ayah_id = father.id
+                if father.jenis_kelamin != "Laki-laki":
+                    raise HTTPException(
+                        400,
+                        f"Jenis kelamin Person {father.nama} "
+                        "harus Laki-laki untuk relasi ayah"
+                    )
+
+                if (
+                    person.ayah_id is not None
+                    and person.ayah_id != father.id
+                ):
+                    raise HTTPException(
+                        409,
+                        (
+                            f"Hubungan ayah {person.nama} sudah terdaftar "
+                            "dan berbeda dengan hasil ekstraksi. "
+                            "Perlu konfirmasi sebelum mengubahnya."
+                        )
+                    )
+
+                person.ayah_id = father.id
 
 
 # =====================================
@@ -705,17 +978,23 @@ def save_asset_data(db: Session, result, person_objects):
             manager_id = manager.id
 
         asal_usul = extracted_asset.asal_usul
+
         if extracted_asset.evidence is not None:
             asal_record = {
                 "origin": asal_usul,
                 "evidence": extracted_asset.evidence
             }
+
             asal_usul = json.dumps(
                 asal_record,
                 ensure_ascii=False
             )
+
         elif isinstance(asal_usul, (dict, list)):
-            asal_usul = json.dumps(asal_usul, ensure_ascii=False)
+            asal_usul = json.dumps(
+                asal_usul,
+                ensure_ascii=False
+            )
 
         asset = Asset(
             nama_aset=extracted_asset.nama_aset,
@@ -741,20 +1020,31 @@ def save_asset_data(db: Session, result, person_objects):
 
 def save_family_relationship_data(db: Session, result, person_objects):
     seen_relationships = set()
+
     for relationship in result.relationships:
         person_1_name = relationship.person_1
         person_2_name = relationship.person_2
         relationship_name = relationship.relationship
         evidence = relationship.evidence
 
-        if not all([person_1_name, person_2_name, relationship_name]):
+        if not all([
+            person_1_name,
+            person_2_name,
+            relationship_name
+        ]):
             raise HTTPException(
                 400,
-                "Relasi keluarga harus memuat person_1, person_2, dan relationship"
+                "Relasi keluarga harus memuat person_1, person_2, "
+                "dan relationship"
             )
 
-        person_1 = person_objects.get(str(person_1_name).strip().casefold())
-        person_2 = person_objects.get(str(person_2_name).strip().casefold())
+        person_1 = person_objects.get(
+            str(person_1_name).strip().casefold()
+        )
+
+        person_2 = person_objects.get(
+            str(person_2_name).strip().casefold()
+        )
 
         if not person_1 or not person_2:
             raise HTTPException(
@@ -769,16 +1059,19 @@ def save_family_relationship_data(db: Session, result, person_objects):
             )
 
         relationship_type = relationship_name.strip().casefold()
+
         relationship_key = (
             person_1.id,
             person_2.id,
             relationship_type
         )
+
         if relationship_key in seen_relationships:
             raise HTTPException(
                 400,
                 "Hasil ekstraksi memuat relasi keluarga duplikat"
             )
+
         seen_relationships.add(relationship_key)
 
         evidence_text = (
@@ -792,6 +1085,7 @@ def save_family_relationship_data(db: Session, result, person_objects):
             FamilyRelationship.person_2_id == person_2.id,
             FamilyRelationship.jenis_hubungan == relationship_type
         ).first()
+
         if existing:
             continue
 
@@ -821,35 +1115,46 @@ def approve_extraction_draft(db: Session, draft_id: int):
         )
 
         if not db_draft:
-            raise HTTPException(404, "Draft ekstraksi tidak ditemukan")
+            raise HTTPException(
+                404,
+                "Draft ekstraksi tidak ditemukan"
+            )
 
         if db_draft.status != "menunggu_review":
-            raise HTTPException(400, "Draft sudah pernah diproses")
+            raise HTTPException(
+                400,
+                "Draft sudah pernah diproses"
+            )
 
         if not db_draft.hasil_ekstraksi:
-            raise HTTPException(400, "Hasil ekstraksi belum tersedia")
+            raise HTTPException(
+                400,
+                "Hasil ekstraksi belum tersedia"
+            )
 
         result = validate_extraction_result(
             db_draft.hasil_ekstraksi
         )
 
-        # Validasi hubungan dan kelengkapan data
+        # Validasi hubungan dan kelengkapan data.
         validate_family_data(result)
 
-        # Gunakan pemetaan untuk menentukan Person
+        # Gunakan pemetaan untuk menentukan Person.
         person_objects = validate_saved_person_mapping(
             db,
             db_draft,
             result
         )
 
-        # Hubungkan ibu dan ayah
+        # Hubungkan ibu dan ayah, termasuk orang tua eksternal.
         link_family_relationships(
+            db,
             result,
-            person_objects
+            person_objects,
+            db_draft.pemetaan_person
         )
 
-        # Validasi siklus hubungan keluarga
+        # Validasi siklus hubungan keluarga.
         for person in person_objects.values():
             if creates_cycle(
                 db,
@@ -865,21 +1170,21 @@ def approve_extraction_draft(db: Session, draft_id: int):
                     )
                 )
 
-        # Simpan relasi keluarga lain yang belum diverifikasi
+        # Simpan relasi keluarga lain yang belum diverifikasi.
         save_family_relationship_data(
             db,
             result,
             person_objects
         )
 
-        # Simpan harta
+        # Simpan harta.
         save_asset_data(
             db,
             result,
             person_objects
         )
 
-        # Tandai draft selesai
+        # Tandai draft selesai.
         db_draft.status = "disetujui"
 
         db.commit()
@@ -891,15 +1196,20 @@ def approve_extraction_draft(db: Session, draft_id: int):
         db.rollback()
         raise
 
-    except Exception as e:
+    except Exception:
         db.rollback()
+
         logger.exception(
             "Approval extraction draft %s gagal",
             draft_id
         )
+
         raise HTTPException(
             status_code=500,
-            detail="Gagal menyimpan hasil ekstraksi; transaksi dibatalkan"
+            detail=(
+                "Gagal menyimpan hasil ekstraksi; "
+                "transaksi dibatalkan"
+            )
         )
 
 
@@ -911,10 +1221,16 @@ def reject_extraction_draft(db: Session, draft_id: int):
     db_draft = get_extraction_draft_for_update(db, draft_id)
 
     if not db_draft:
-        raise HTTPException(404, "Draft ekstraksi tidak ditemukan")
+        raise HTTPException(
+            404,
+            "Draft ekstraksi tidak ditemukan"
+        )
 
     if db_draft.status != "menunggu_review":
-        raise HTTPException(400, "Draft sudah pernah diproses")
+        raise HTTPException(
+            400,
+            "Draft sudah pernah diproses"
+        )
 
     db_draft.status = "ditolak"
 
@@ -936,7 +1252,10 @@ def delete_extraction_draft(db: Session, draft_id: int):
     db_draft = get_extraction_draft_for_update(db, draft_id)
 
     if not db_draft:
-        raise HTTPException(404, "Draft ekstraksi tidak ditemukan")
+        raise HTTPException(
+            404,
+            "Draft ekstraksi tidak ditemukan"
+        )
 
     db.delete(db_draft)
 

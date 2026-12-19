@@ -1,3 +1,4 @@
+
 from datetime import date, datetime
 from typing import Optional, Any, Literal
 
@@ -75,6 +76,10 @@ class ExtractionDraftResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+# =====================================
+# PERSON MATCH CANDIDATE
+# =====================================
+
 class PersonMatchCandidate(BaseModel):
     id: int
     nama: str
@@ -83,12 +88,25 @@ class PersonMatchCandidate(BaseModel):
     hubungan: Optional[str] = None
 
 
+# =====================================
+# PERSON MATCH ENTRY
+# =====================================
+
 class PersonMatchEntry(BaseModel):
     nama_ekstraksi: str
     jenis_kelamin_ekstraksi: Optional[str] = None
     hubungan_ekstraksi: Optional[str] = None
     status_pencocokan: Literal["ditemukan", "belum_ditemukan"]
     kandidat: list[PersonMatchCandidate]
+
+    # Kandidat orang tua yang tidak tercantum
+    # sebagai anggota dalam hasil ekstraksi.
+    kandidat_ibu: list[PersonMatchCandidate] = Field(
+        default_factory=list
+    )
+    kandidat_ayah: list[PersonMatchCandidate] = Field(
+        default_factory=list
+    )
 
 
 class PersonMatchesResponse(BaseModel):
@@ -179,8 +197,10 @@ class ExtractedRelationship(BaseModel):
     @classmethod
     def validate_relationship_text(cls, value):
         value = value.strip()
+
         if not value:
             raise ValueError("Field relasi tidak boleh kosong")
+
         return value
 
 
@@ -196,13 +216,25 @@ class ExtractionResult(BaseModel):
     harta: list[ExtractedAsset] = Field(
         default_factory=list
     )
+
     summary: Optional[Any] = None
+
     relationships: list[ExtractedRelationship] = Field(
         default_factory=list
     )
-    reported_facts: list[dict[str, Any]] = Field(default_factory=list)
-    clarification_questions: list[Any] = Field(default_factory=list)
-    uncertain_points: list[Any] = Field(default_factory=list)
+
+    reported_facts: list[dict[str, Any]] = Field(
+        default_factory=list
+    )
+
+    clarification_questions: list[Any] = Field(
+        default_factory=list
+    )
+
+    uncertain_points: list[Any] = Field(
+        default_factory=list
+    )
+
     pusako_assessment: Optional[dict[str, Any]] = None
     ai_response: Optional[dict[str, Any]] = None
 
@@ -219,6 +251,19 @@ class PersonMappingItem(BaseModel):
     tanggal_lahir: Optional[date] = None
     hubungan: Optional[str] = None
 
+    # Pilihan orang tua dari tabel persons.
+    # Digunakan jika orang tua tidak tercantum
+    # dalam hasil ekstraksi keluarga.
+    ibu_person_id: Optional[int] = Field(
+        default=None,
+        gt=0
+    )
+
+    ayah_person_id: Optional[int] = Field(
+        default=None,
+        gt=0
+    )
+
     @field_validator("jenis_kelamin")
     @classmethod
     def validate_mapping_gender(cls, value):
@@ -226,10 +271,12 @@ class PersonMappingItem(BaseModel):
             return value
 
         value = value.strip().capitalize()
+
         if value not in ["Laki-laki", "Perempuan"]:
             raise ValueError(
                 "Jenis kelamin harus Laki-laki atau Perempuan"
             )
+
         return value
 
     @field_validator("person_id")
