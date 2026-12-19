@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
+from app.schemas import Asset, ExtractionResponse, PusakoAssessment, ReportedFact
 from app.schemas_classification import ClassificationRequest
 from app.services import classification
 from app.services.classification import (
@@ -191,6 +192,100 @@ def test_incomplete_information_remains_undetermined_and_requests_clarification(
     assert result.clarification_questions[0].question == "Bagaimana asal-usul aset tersebut?"
 
 
+def test_partial_lineage_evidence_does_not_make_reasoning_claim_all_conditions_met(
+    monkeypatch,
+):
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    story = (
+        "Nama saya Andi. Saya berasal dari suku Piliang.\n"
+        "Nenek saya bernama Aminah dan ibu saya bernama Siti.\n"
+        "Nenek Aminah merupakan ibu dari Siti.\n"
+        "Keluarga kami memiliki sebidang sawah yang diwariskan dari nenek "
+        "melalui garis keturunan ibu."
+    )
+    origin_quote = (
+        "Keluarga kami memiliki sebidang sawah yang diwariskan dari nenek "
+        "melalui garis keturunan ibu."
+    )
+    relationship_quote = "Nenek Aminah merupakan ibu dari Siti."
+    monkeypatch.setattr(
+        classification,
+        "extract_story",
+        lambda value: ExtractionResponse(
+            summary="Keluarga memiliki sawah yang diwariskan melalui garis ibu.",
+            assets=[
+                Asset(
+                    name="sawah",
+                    name_evidence=origin_quote,
+                    origin="diwariskan dari nenek melalui garis keturunan ibu",
+                    origin_evidence=origin_quote,
+                    evidence=origin_quote,
+                )
+            ],
+            reported_facts=[
+                ReportedFact(
+                    category="relationship",
+                    statement="Nenek Aminah merupakan ibu dari Siti",
+                    evidence=relationship_quote,
+                )
+            ],
+            pusako_assessment=PusakoAssessment(
+                classification="belum_dapat_ditentukan",
+                reason="Belum semua hubungan pewarisan diketahui.",
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        classification,
+        "retrieve_relevant_chunks",
+        lambda query, top_k: [_retrieved_chunk()],
+    )
+    payload = _model_result("pusako_tinggi", user_quote=origin_quote)
+    payload["classification"] = "belum_dapat_ditentukan"
+    payload["unknown_conditions"] = [
+        {
+            "condition": "Rantai pewarisan dari nenek hingga Andi.",
+            "explanation": "Hubungan dan perpindahan pada tiap generasi belum dijelaskan.",
+            "user_evidence": [],
+            "source_evidence": [{
+                "chunk_id": "T1-01:reference:00001",
+                "quote": "riwayat aset dan garis keluarga dijelaskan dalam sumber.",
+            }],
+        }
+    ]
+    payload["insufficient_evidence"] = True
+    payload["fulfilled_conditions"][0]["condition"] = (
+        "Aset disebut diwariskan dari nenek melalui garis keturunan ibu."
+    )
+    payload["fulfilled_conditions"][0]["explanation"] = (
+        "Kutipan hanya mendukung asal-usul yang disebutkan."
+    )
+    payload["reasoning"] = (
+        "Semua kondisi pusako tinggi terpenuhi; harta telah diwariskan "
+        "dari nenek kepada ibu lalu kepada anak perempuan."
+    )
+    payload["summary"] = "Semua kondisi pusako tinggi telah terpenuhi."
+    _mock_model(monkeypatch, payload)
+
+    response = TestClient(main.app).post(
+        "/api/v1/classification",
+        json={"story": story},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["classification"] == "belum_dapat_ditentukan"
+    assert result["fulfilled_conditions"][0]["user_evidence"] == [origin_quote]
+    assert result["unknown_conditions"][0]["user_evidence"] == []
+    assert "semua kondisi pusako tinggi terpenuhi" not in result["reasoning"].casefold()
+    assert "nenek kepada ibu lalu kepada anak perempuan" not in result["reasoning"].casefold()
+    assert "semua kondisi pusako tinggi telah terpenuhi" not in result["summary"].casefold()
+    assert "tidak dinyatakan secara eksplisit" in result["reasoning"]
+
+
 def test_contradictory_facts_force_undetermined_even_if_model_claims_category(
     monkeypatch,
 ):
@@ -264,7 +359,7 @@ def test_existing_extraction_failure_is_reported(monkeypatch):
         classify_asset("Cerita aset keluarga yang cukup panjang.")
 
 
-def test_ai1_facts_without_matching_user_evidence_are_rejected(monkeypatch):
+def test_ai1_facts_without_matching_user_evidence_are_dropped_safely(monkeypatch):
     story = "Keluarga mengelola aset pusako."
     monkeypatch.setattr(
         classification,
@@ -283,9 +378,211 @@ def test_ai1_facts_without_matching_user_evidence_are_rejected(monkeypatch):
             clarification_questions=[],
         ),
     )
+    monkeypatch.setattr(
+        classification,
+        "retrieve_relevant_chunks",
+        lambda query, top_k: pytest.fail(
+            "Retrieval must not use facts that failed evidence validation."
+        ),
+    )
 
-    with pytest.raises(ClassificationError, match="not supported"):
-        classify_asset(story)
+    result = classify_asset(story)
+
+    assert result.classification == "belum_dapat_ditentukan"
+    assert result.insufficient_evidence is True
+    assert result.asset_facts == []
+    assert result.clarification_questions
+
+
+@pytest.mark.parametrize(
+    ("reported_owner", "manager", "expected_owner", "expected_manager"),
+    [
+        ("Andi", "Siti", True, True),
+        ("Siti", "Andi", False, False),
+    ],
+)
+def test_owner_and_manager_require_matching_relationship_evidence(
+    monkeypatch,
+    reported_owner,
+    manager,
+    expected_owner,
+    expected_manager,
+):
+    story = "Andi memiliki sawah. Sawah tersebut dikelola oleh Siti."
+    monkeypatch.setattr(
+        classification,
+        "extract_story",
+        lambda value: ExtractionResponse(
+            summary=story,
+            assets=[
+                Asset(
+                    name="sawah",
+                    reported_owner_evidence=story,
+                    reported_owner=reported_owner,
+                    manager_evidence=story,
+                    manager=manager,
+                    evidence=story,
+                )
+            ],
+            pusako_assessment=PusakoAssessment(
+                classification="belum_dapat_ditentukan",
+                reason="Tidak ada informasi klasifikasi.",
+            ),
+        ),
+    )
+
+    facts, questions, has_unsupported_facts = classification._extract_user_facts(
+        story
+    )
+    fact_texts = [fact.fact for fact in facts]
+
+    assert any("Nama/jenis aset" in fact for fact in fact_texts)
+    assert any("pemilik: Andi" in fact for fact in fact_texts) is expected_owner
+    assert any("mengelola: Siti" in fact for fact in fact_texts) is expected_manager
+    assert has_unsupported_facts is (not expected_owner or not expected_manager)
+    assert bool(questions) is has_unsupported_facts
+
+
+def test_manager_is_not_inferred_from_ownership_evidence(monkeypatch):
+    evidence = "Keluarga kami memiliki sebidang sawah."
+    story = evidence + " Sawah tersebut sekarang dikelola oleh keluarga kami."
+    monkeypatch.setattr(
+        classification,
+        "extract_story",
+        lambda value: ExtractionResponse(
+            summary=story,
+            assets=[
+                Asset(
+                    name="sawah",
+                    reported_owner="keluarga kami",
+                    manager="keluarga kami",
+                    evidence=evidence,
+                )
+            ],
+            pusako_assessment=PusakoAssessment(
+                classification="belum_dapat_ditentukan",
+                reason="Tidak ada informasi klasifikasi.",
+            ),
+        ),
+    )
+
+    facts, questions, has_unsupported_facts = classification._extract_user_facts(
+        story
+    )
+    fact_texts = [fact.fact for fact in facts]
+
+    assert "Pihak yang disebut sebagai pemilik: keluarga kami" in fact_texts
+    assert "Pihak yang disebut mengelola: keluarga kami" not in fact_texts
+    assert has_unsupported_facts is True
+    assert any("mengelola aset" in question.question for question in questions)
+
+
+@pytest.mark.parametrize("user_evidence", [[], ["Keluarga memiliki rumah."]])
+def test_model_condition_without_valid_user_evidence_is_downgraded(
+    monkeypatch,
+    user_evidence,
+):
+    story = "Aset ini diwariskan melalui garis ibu."
+    payload = _model_result("pusako_tinggi")
+    payload["fulfilled_conditions"][0]["user_evidence"] = user_evidence
+    monkeypatch.setattr(
+        classification,
+        "retrieve_relevant_chunks",
+        lambda query, top_k: [_retrieved_chunk()],
+    )
+    _mock_model(monkeypatch, payload)
+
+    result = classify_asset(story)
+
+    assert result.classification == "belum_dapat_ditentukan"
+    assert result.insufficient_evidence is True
+    assert result.fulfilled_conditions == []
+    assert result.unknown_conditions
+    assert result.clarification_questions
+
+
+def test_classification_endpoint_drops_unsupported_manager_and_stays_undetermined(
+    monkeypatch,
+):
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    story = (
+        "Nama saya Andi. Saya berasal dari suku Piliang.\n"
+        "Nenek saya bernama Aminah dan ibu saya bernama Siti.\n"
+        "Nenek Aminah merupakan ibu dari Siti.\n"
+        "Keluarga kami memiliki sebidang sawah yang diwariskan\n"
+        "dari nenek melalui garis keturunan ibu.\n"
+        "Sawah tersebut sekarang dikelola oleh keluarga kami."
+    )
+    extracted_evidence = (
+        "KELUARGA   kami memiliki sebidang SAWAH yang diwariskan dari "
+        "NENEK melalui garis keturunan ibu!!!"
+    )
+    management_statement = "Sawah tersebut sekarang dikelola oleh keluarga kami"
+    monkeypatch.setattr(
+        classification,
+        "extract_story",
+        lambda value: ExtractionResponse(
+            summary="Keluarga memiliki sawah yang diwariskan dan dikelola keluarga.",
+            assets=[
+                Asset(
+                    name="SAWAH",
+                    name_evidence=extracted_evidence,
+                    origin="DIWARISKAN DARI NENEK MELALUI GARIS KETURUNAN IBU",
+                    origin_evidence=extracted_evidence,
+                    manager="KELUARGA KAMI",
+                    manager_evidence=management_statement,
+                    evidence=extracted_evidence,
+                )
+            ],
+            reported_facts=[
+                ReportedFact(
+                    category="management",
+                    statement=management_statement,
+                    evidence=management_statement,
+                )
+            ],
+            pusako_assessment=PusakoAssessment(
+                classification="belum_dapat_ditentukan",
+                reason="Informasi belum cukup untuk mengklasifikasikan harta.",
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        classification,
+        "retrieve_relevant_chunks",
+        lambda query, top_k: [_retrieved_chunk()],
+    )
+    payload = _model_result("pusako_tinggi")
+    payload["fulfilled_conditions"][0]["user_evidence"] = []
+    _mock_model(monkeypatch, payload)
+
+    response = TestClient(main.app).post(
+        "/api/v1/classification",
+        json={"story": story},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["classification"] == "belum_dapat_ditentukan"
+    assert result["insufficient_evidence"] is True
+    assert any("SAWAH" in fact["fact"] for fact in result["asset_facts"])
+    assert any("DIWARISKAN" in fact["fact"] for fact in result["asset_facts"])
+    manager_facts = [
+        fact
+        for fact in result["asset_facts"]
+        if fact["fact"] == "Pihak yang disebut mengelola: KELUARGA KAMI"
+    ]
+    assert len(manager_facts) == 1
+    assert manager_facts[0]["user_evidence"] == management_statement
+    assert any(
+        fact["fact"] == f"Fakta management: {management_statement}"
+        for fact in result["asset_facts"]
+    )
+    assert result["fulfilled_conditions"] == []
+    assert result["unknown_conditions"]
 
 
 def test_irrelevant_retrieval_does_not_authorize_classification(monkeypatch):
@@ -354,7 +651,9 @@ def test_invalid_model_json_is_reported(monkeypatch):
         classify_asset("Aset ini diwariskan melalui garis ibu.")
 
 
-def test_model_cannot_cite_invented_source_quote(monkeypatch):
+def test_invalid_model_source_quote_downgrades_without_fabricating_citation(
+    monkeypatch,
+):
     payload = _model_result(
         "pusako_tinggi",
         source_quote="Kutipan yang tidak ada dalam hasil retrieval.",
@@ -366,8 +665,13 @@ def test_model_cannot_cite_invented_source_quote(monkeypatch):
     )
     _mock_model(monkeypatch, payload)
 
-    with pytest.raises(ClassificationError, match="does not match"):
-        classify_asset("Aset ini diwariskan melalui garis ibu.")
+    result = classify_asset("Aset ini diwariskan melalui garis ibu.")
+
+    assert result.classification == "belum_dapat_ditentukan"
+    assert result.insufficient_evidence is True
+    assert result.sources == []
+    assert result.fulfilled_conditions == []
+    assert result.unknown_conditions
 
 
 def test_endpoint_is_added_without_removing_existing_routes():

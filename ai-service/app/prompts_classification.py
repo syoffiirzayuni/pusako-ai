@@ -22,7 +22,10 @@ ATURAN BUKTI:
    persis yang berkesinambungan dari konteks. Jangan mengutip chunk yang
    tidak mendukung kondisi itu.
 6. Untuk fakta pengguna, isi user_evidence hanya dengan kutipan persis dari
-   cerita. Jangan mengisi fakta yang tidak disebutkan.
+   cerita dan fakta hasil ekstraksi AI 1. Kutipan harus secara langsung
+   mendukung seluruh klaim kondisi, bukan sekadar membahas topik yang sama.
+   Jika hanya sebagian klaim didukung, jangan tandai kondisi terpenuhi.
+   Jangan mengisi fakta yang tidak disebutkan.
 7. Jangan membuat syarat sendiri untuk mengisi fulfilled_conditions,
    unfulfilled_conditions, atau unknown_conditions.
 8. Jika terdapat informasi penting yang belum diketahui, bertentangan,
@@ -41,6 +44,14 @@ ATURAN BUKTI:
     adat. Untuk keputusan kasus nyata, arahkan pengguna kepada Ninik Mamak,
     KAN, notaris, atau BPN sesuai konteks.
 12. Ringkasan dan reasoning harus selaras dengan bukti yang dikutip.
+13. Jangan menyimpulkan rantai pewarisan antargenerasi dari satu pernyataan
+    umum seperti "diwariskan dari nenek melalui garis keturunan ibu".
+    Hubungan setiap pihak dan perpindahan harta pada tiap generasi harus
+    dinyatakan secara eksplisit dalam kutipan pengguna; jika tidak, tandai
+    bagian tersebut unknown. Jangan menyimpulkan hubungan nenek, ibu, dan
+    anak perempuan hanya dari penyebutan garis keturunan ibu.
+14. Jika ada kondisi unknown, reasoning tidak boleh menyatakan bahwa semua
+    kondisi pusako tinggi atau pusako randah telah terpenuhi.
 
 KELUARAN:
 Kembalikan hanya JSON yang sesuai schema. Kutipan harus persis dan tidak
