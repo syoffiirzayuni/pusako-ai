@@ -8,7 +8,8 @@ from app.schemas.extraction import (
     ExtractionDraftCreate,
     ExtractionDraftUpdate,
     ExtractionDraftResponse,
-    ExtractionPersonMappingUpdate
+    ExtractionPersonMappingUpdate,
+    PersonMatchesResponse
 )
 
 from app.crud.extraction import (
@@ -23,6 +24,8 @@ from app.crud.extraction import (
     save_extraction_person_mapping
 )
 
+from app.services.ollama import extract_family_data
+
 
 router = APIRouter(
     prefix="/extraction-drafts",
@@ -36,7 +39,8 @@ router = APIRouter(
 
 @router.post(
     "/",
-    response_model=ExtractionDraftResponse
+    response_model=ExtractionDraftResponse,
+    status_code=201
 )
 def create_draft(
     draft: ExtractionDraftCreate,
@@ -83,10 +87,64 @@ def get_draft_detail(
 
 
 # =====================================
+# RUN AI EXTRACTION
+# =====================================
+
+@router.post(
+    "/{draft_id}/extract",
+    response_model=ExtractionDraftResponse
+)
+async def run_ai_extraction(
+    draft_id: int,
+    db: Session = Depends(get_db)
+):
+    # Ambil draft
+    draft = get_extraction_draft_by_id(db, draft_id)
+
+    if not draft:
+        raise HTTPException(
+            status_code=404,
+            detail="Draft ekstraksi tidak ditemukan"
+        )
+
+    # Pastikan draft masih menunggu review
+    if draft.status != "menunggu_review":
+        raise HTTPException(
+            status_code=400,
+            detail="Ekstraksi hanya dapat dilakukan pada draft yang menunggu review"
+        )
+
+    try:
+        # Jalankan ekstraksi menggunakan Qwen3:4B
+        hasil = await extract_family_data(draft.cerita)
+
+    except RuntimeError as e:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gagal melakukan ekstraksi AI: {str(e)}"
+        )
+
+    # Simpan hasil AI ke Extraction Draft
+    # Tidak langsung menyimpan ke tabel Person atau Asset
+    draft_update = ExtractionDraftUpdate(
+        hasil_ekstraksi=hasil
+    )
+
+    return update_extraction_draft(
+        db,
+        draft_id,
+        draft_update
+    )
+
+
+# =====================================
 # GET PERSON MATCHES
 # =====================================
 
-@router.get("/{draft_id}/person-matches")
+@router.get(
+    "/{draft_id}/person-matches",
+    response_model=PersonMatchesResponse
+)
 def get_person_matches(
     draft_id: int,
     db: Session = Depends(get_db)

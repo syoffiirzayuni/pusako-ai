@@ -1,3 +1,6 @@
+from datetime import date
+import json
+import logging
 
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
@@ -5,6 +8,7 @@ from fastapi import HTTPException
 from app.models.extraction import ExtractionDraft
 from app.models.person import Person
 from app.models.asset import Asset
+from app.models.family_relationship import FamilyRelationship
 from app.crud.person import creates_cycle
 
 from app.schemas.extraction import (
@@ -13,6 +17,8 @@ from app.schemas.extraction import (
     ExtractionPersonMappingUpdate,
     ExtractionResult
 )
+
+logger = logging.getLogger(__name__)
 
 
 # =====================================
@@ -35,6 +41,16 @@ def get_extraction_draft_by_id(db: Session, draft_id: int):
     return (
         db.query(ExtractionDraft)
         .filter(ExtractionDraft.id == draft_id)
+        .first()
+    )
+
+
+def get_extraction_draft_for_update(db: Session, draft_id: int):
+    return (
+        db.query(ExtractionDraft)
+        .filter(ExtractionDraft.id == draft_id)
+        .with_for_update()
+        .populate_existing()
         .first()
     )
 
@@ -72,12 +88,6 @@ def validate_extraction_result(hasil_ekstraksi: dict):
         raise HTTPException(
             status_code=422,
             detail=f"Format hasil ekstraksi tidak valid: {str(e)}"
-        )
-
-    if not result.keluarga and not result.harta:
-        raise HTTPException(
-            status_code=400,
-            detail="Hasil ekstraksi tidak memiliki data keluarga atau harta"
         )
 
     return result
@@ -148,7 +158,7 @@ def save_extraction_person_mapping(
     draft_id: int,
     mapping_data: ExtractionPersonMappingUpdate
 ):
-    db_draft = get_extraction_draft_by_id(db, draft_id)
+    db_draft = get_extraction_draft_for_update(db, draft_id)
 
     if not db_draft:
         raise HTTPException(404, "Draft ekstraksi tidak ditemukan")
@@ -264,10 +274,43 @@ def save_extraction_person_mapping(
                     400,
                     f"Person ID harus null untuk {extracted_person.nama}"
                 )
+            gender = (
+                mapping.jenis_kelamin
+                or extracted_person.jenis_kelamin
+            )
+            if not gender:
+                raise HTTPException(
+                    400,
+                    f"Jenis kelamin untuk {extracted_person.nama} harus dilengkapi"
+                )
+            if (
+                mapping.jenis_kelamin
+                and extracted_person.jenis_kelamin
+                and mapping.jenis_kelamin
+                != extracted_person.jenis_kelamin
+            ):
+                raise HTTPException(
+                    400,
+                    (
+                        f"Jenis kelamin yang dipetakan untuk "
+                        f"{extracted_person.nama} tidak sesuai dengan "
+                        "hasil ekstraksi; edit hasil ekstraksi dahulu "
+                        "jika perlu koreksi"
+                    )
+                )
 
         final_mapping[extracted_person.nama] = {
             "aksi": mapping.aksi,
-            "person_id": mapping.person_id
+            "person_id": mapping.person_id,
+            "jenis_kelamin": (
+                mapping.jenis_kelamin
+                or extracted_person.jenis_kelamin
+            ),
+            "tanggal_lahir": (
+                mapping.tanggal_lahir.isoformat()
+                if mapping.tanggal_lahir else None
+            ),
+            "hubungan": mapping.hubungan
         }
 
     db_draft.pemetaan_person = final_mapping
@@ -291,7 +334,7 @@ def update_extraction_draft(
     draft_id: int,
     draft: ExtractionDraftUpdate
 ):
-    db_draft = get_extraction_draft_by_id(db, draft_id)
+    db_draft = get_extraction_draft_for_update(db, draft_id)
 
     if not db_draft:
         raise HTTPException(404, "Draft ekstraksi tidak ditemukan")
@@ -351,12 +394,6 @@ def validate_family_data(result):
     }
 
     for person in family:
-        if not person.jenis_kelamin:
-            raise HTTPException(
-                400,
-                f"Jenis kelamin {person.nama} belum diketahui"
-            )
-
         nama_anak = person.nama.strip().casefold()
 
         if person.ibu:
@@ -376,7 +413,10 @@ def validate_family_data(result):
                     f"Data ibu {person.ibu} tidak ditemukan dalam hasil ekstraksi"
                 )
 
-            if mother.jenis_kelamin != "Perempuan":
+            if (
+                mother.jenis_kelamin
+                and mother.jenis_kelamin != "Perempuan"
+            ):
                 raise HTTPException(
                     400,
                     f"{person.ibu} harus berjenis kelamin Perempuan"
@@ -399,7 +439,10 @@ def validate_family_data(result):
                     f"Data ayah {person.ayah} tidak ditemukan dalam hasil ekstraksi"
                 )
 
-            if father.jenis_kelamin != "Laki-laki":
+            if (
+                father.jenis_kelamin
+                and father.jenis_kelamin != "Laki-laki"
+            ):
                 raise HTTPException(
                     400,
                     f"{person.ayah} harus berjenis kelamin Laki-laki"
@@ -413,16 +456,25 @@ def validate_family_data(result):
 # =====================================
 
 def validate_saved_person_mapping(db, db_draft, result):
+    family_map = {
+        person.nama.strip().casefold(): person
+        for person in result.keluarga
+    }
+
+    if not family_map:
+        if db_draft.pemetaan_person:
+            raise HTTPException(
+                400,
+                "Pemetaan Person tidak boleh berisi anggota keluarga yang tidak ada dalam hasil ekstraksi"
+            )
+
+        return {}
+
     if not db_draft.pemetaan_person:
         raise HTTPException(
             400,
             "Pemetaan Person belum disimpan"
         )
-
-    family_map = {
-        person.nama.strip().casefold(): person
-        for person in result.keluarga
-    }
 
     saved_mapping = {
         name.strip().casefold(): value
@@ -444,12 +496,6 @@ def validate_saved_person_mapping(db, db_draft, result):
         action = mapping.get("aksi")
         person_id = mapping.get("person_id")
 
-        if not extracted_person.jenis_kelamin:
-            raise HTTPException(
-                400,
-                f"Jenis kelamin {extracted_person.nama} belum diketahui"
-            )
-
         if action == "gunakan_ada":
             if person_id is None:
                 raise HTTPException(
@@ -459,7 +505,7 @@ def validate_saved_person_mapping(db, db_draft, result):
 
             person = db.query(Person).filter(
                 Person.id == person_id
-            ).first()
+            ).with_for_update().populate_existing().first()
 
             if not person:
                 raise HTTPException(
@@ -467,7 +513,11 @@ def validate_saved_person_mapping(db, db_draft, result):
                     f"Person ID {person_id} tidak ditemukan"
                 )
 
-            if person.jenis_kelamin != extracted_person.jenis_kelamin:
+            if (
+                extracted_person.jenis_kelamin
+                and person.jenis_kelamin
+                != extracted_person.jenis_kelamin
+            ):
                 raise HTTPException(
                     400,
                     f"Jenis kelamin Person {person.nama} tidak sesuai"
@@ -489,10 +539,29 @@ def validate_saved_person_mapping(db, db_draft, result):
                     f"Person ID untuk {extracted_person.nama} harus null"
                 )
 
+            mapped_gender = (
+                mapping.get("jenis_kelamin")
+                or extracted_person.jenis_kelamin
+            )
+            if not mapped_gender:
+                raise HTTPException(
+                    400,
+                    f"Jenis kelamin {extracted_person.nama} belum diketahui"
+                )
+
             person = Person(
                 nama=extracted_person.nama,
-                jenis_kelamin=extracted_person.jenis_kelamin,
-                hubungan=extracted_person.hubungan
+                jenis_kelamin=mapped_gender,
+                hubungan=(
+                    mapping.get("hubungan")
+                    if mapping.get("hubungan") is not None
+                    else extracted_person.hubungan
+                ),
+                tanggal_lahir=(
+                    date.fromisoformat(mapping["tanggal_lahir"])
+                    if mapping.get("tanggal_lahir")
+                    else None
+                )
             )
 
             db.add(person)
@@ -532,6 +601,12 @@ def link_family_relationships(result, person_objects):
                     f"{person.nama} tidak dapat menjadi ibu bagi dirinya sendiri"
                 )
 
+            if mother.jenis_kelamin != "Perempuan":
+                raise HTTPException(
+                    400,
+                    f"Jenis kelamin Person {mother.nama} harus Perempuan untuk relasi ibu"
+                )
+
             if (
                 person.ibu_id is not None
                 and person.ibu_id != mother.id
@@ -557,6 +632,12 @@ def link_family_relationships(result, person_objects):
                     f"{person.nama} tidak dapat menjadi ayah bagi dirinya sendiri"
                 )
 
+            if father.jenis_kelamin != "Laki-laki":
+                raise HTTPException(
+                    400,
+                    f"Jenis kelamin Person {father.nama} harus Laki-laki untuk relasi ayah"
+                )
+
             if (
                 person.ayah_id is not None
                 and person.ayah_id != father.id
@@ -579,14 +660,62 @@ def link_family_relationships(result, person_objects):
 
 def save_asset_data(db: Session, result, person_objects):
     for extracted_asset in result.harta:
+        if not extracted_asset.jenis_aset:
+            raise HTTPException(
+                400,
+                (
+                    f"Jenis aset '{extracted_asset.nama_aset}' belum diisi. "
+                    "Lengkapi data sebelum menyetujui draft."
+                )
+            )
+
         owner_id = None
+        manager_id = None
 
         if extracted_asset.pemilik:
             owner_key = extracted_asset.pemilik.strip().casefold()
             owner = person_objects.get(owner_key)
 
-            if owner:
-                owner_id = owner.id
+            if not owner:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Pemilik aset '{extracted_asset.nama_aset}' "
+                        f"dengan nama '{extracted_asset.pemilik}' "
+                        "tidak ditemukan dalam hasil ekstraksi keluarga"
+                    )
+                )
+
+            owner_id = owner.id
+
+        if extracted_asset.pengelola:
+            manager_key = extracted_asset.pengelola.strip().casefold()
+            manager = person_objects.get(manager_key)
+
+            if not manager:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Pengelola aset '{extracted_asset.nama_aset}' "
+                        f"dengan nama '{extracted_asset.pengelola}' "
+                        "tidak ditemukan dalam hasil ekstraksi keluarga"
+                    )
+                )
+
+            manager_id = manager.id
+
+        asal_usul = extracted_asset.asal_usul
+        if extracted_asset.evidence is not None:
+            asal_record = {
+                "origin": asal_usul,
+                "evidence": extracted_asset.evidence
+            }
+            asal_usul = json.dumps(
+                asal_record,
+                ensure_ascii=False
+            )
+        elif isinstance(asal_usul, (dict, list)):
+            asal_usul = json.dumps(asal_usul, ensure_ascii=False)
 
         asset = Asset(
             nama_aset=extracted_asset.nama_aset,
@@ -594,7 +723,9 @@ def save_asset_data(db: Session, result, person_objects):
             kategori=extracted_asset.kategori,
             lokasi=extracted_asset.lokasi,
             deskripsi=extracted_asset.deskripsi,
+            asal_usul=asal_usul,
             pemilik_id=owner_id,
+            pengelola_id=manager_id,
             status="belum diverifikasi",
             sumber_informasi="Cerita pengguna"
         )
@@ -605,26 +736,103 @@ def save_asset_data(db: Session, result, person_objects):
 
 
 # =====================================
+# SAVE GENERIC FAMILY RELATIONSHIPS
+# =====================================
+
+def save_family_relationship_data(db: Session, result, person_objects):
+    seen_relationships = set()
+    for relationship in result.relationships:
+        person_1_name = relationship.person_1
+        person_2_name = relationship.person_2
+        relationship_name = relationship.relationship
+        evidence = relationship.evidence
+
+        if not all([person_1_name, person_2_name, relationship_name]):
+            raise HTTPException(
+                400,
+                "Relasi keluarga harus memuat person_1, person_2, dan relationship"
+            )
+
+        person_1 = person_objects.get(str(person_1_name).strip().casefold())
+        person_2 = person_objects.get(str(person_2_name).strip().casefold())
+
+        if not person_1 or not person_2:
+            raise HTTPException(
+                400,
+                "Relasi keluarga memuat person yang tidak ada dalam pemetaan"
+            )
+
+        if person_1.id == person_2.id:
+            raise HTTPException(
+                400,
+                "Seseorang tidak dapat berhubungan dengan dirinya sendiri"
+            )
+
+        relationship_type = relationship_name.strip().casefold()
+        relationship_key = (
+            person_1.id,
+            person_2.id,
+            relationship_type
+        )
+        if relationship_key in seen_relationships:
+            raise HTTPException(
+                400,
+                "Hasil ekstraksi memuat relasi keluarga duplikat"
+            )
+        seen_relationships.add(relationship_key)
+
+        evidence_text = (
+            json.dumps(evidence, ensure_ascii=False)
+            if isinstance(evidence, (dict, list))
+            else evidence
+        )
+
+        existing = db.query(FamilyRelationship).filter(
+            FamilyRelationship.person_1_id == person_1.id,
+            FamilyRelationship.person_2_id == person_2.id,
+            FamilyRelationship.jenis_hubungan == relationship_type
+        ).first()
+        if existing:
+            continue
+
+        db.add(FamilyRelationship(
+            person_1_id=person_1.id,
+            person_2_id=person_2.id,
+            jenis_hubungan=relationship_type,
+            evidence=evidence_text,
+            status_verifikasi="belum diverifikasi"
+        ))
+
+    db.flush()
+
+
+# =====================================
 # APPROVE EXTRACTION DRAFT
 # =====================================
 
 def approve_extraction_draft(db: Session, draft_id: int):
-    db_draft = get_extraction_draft_by_id(db, draft_id)
-
-    if not db_draft:
-        raise HTTPException(404, "Draft ekstraksi tidak ditemukan")
-
-    if db_draft.status != "menunggu_review":
-        raise HTTPException(400, "Draft sudah pernah diproses")
-
-    if not db_draft.hasil_ekstraksi:
-        raise HTTPException(400, "Hasil ekstraksi belum tersedia")
-
-    result = validate_extraction_result(
-        db_draft.hasil_ekstraksi
-    )
-
     try:
+        db_draft = (
+            db.query(ExtractionDraft)
+            .filter(ExtractionDraft.id == draft_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+
+        if not db_draft:
+            raise HTTPException(404, "Draft ekstraksi tidak ditemukan")
+
+        if db_draft.status != "menunggu_review":
+            raise HTTPException(400, "Draft sudah pernah diproses")
+
+        if not db_draft.hasil_ekstraksi:
+            raise HTTPException(400, "Hasil ekstraksi belum tersedia")
+
+        result = validate_extraction_result(
+            db_draft.hasil_ekstraksi
+        )
+
         # Validasi hubungan dan kelengkapan data
         validate_family_data(result)
 
@@ -642,7 +850,6 @@ def approve_extraction_draft(db: Session, draft_id: int):
         )
 
         # Validasi siklus hubungan keluarga
-        # Dijalankan setelah seluruh relasi dipasang
         for person in person_objects.values():
             if creates_cycle(
                 db,
@@ -657,6 +864,13 @@ def approve_extraction_draft(db: Session, draft_id: int):
                         "menyebabkan siklus dalam silsilah keluarga"
                     )
                 )
+
+        # Simpan relasi keluarga lain yang belum diverifikasi
+        save_family_relationship_data(
+            db,
+            result,
+            person_objects
+        )
 
         # Simpan harta
         save_asset_data(
@@ -679,10 +893,13 @@ def approve_extraction_draft(db: Session, draft_id: int):
 
     except Exception as e:
         db.rollback()
-
+        logger.exception(
+            "Approval extraction draft %s gagal",
+            draft_id
+        )
         raise HTTPException(
             status_code=500,
-            detail=f"Gagal menyimpan hasil ekstraksi: {str(e)}"
+            detail="Gagal menyimpan hasil ekstraksi; transaksi dibatalkan"
         )
 
 
@@ -691,7 +908,7 @@ def approve_extraction_draft(db: Session, draft_id: int):
 # =====================================
 
 def reject_extraction_draft(db: Session, draft_id: int):
-    db_draft = get_extraction_draft_by_id(db, draft_id)
+    db_draft = get_extraction_draft_for_update(db, draft_id)
 
     if not db_draft:
         raise HTTPException(404, "Draft ekstraksi tidak ditemukan")
@@ -716,7 +933,7 @@ def reject_extraction_draft(db: Session, draft_id: int):
 # =====================================
 
 def delete_extraction_draft(db: Session, draft_id: int):
-    db_draft = get_extraction_draft_by_id(db, draft_id)
+    db_draft = get_extraction_draft_for_update(db, draft_id)
 
     if not db_draft:
         raise HTTPException(404, "Draft ekstraksi tidak ditemukan")
