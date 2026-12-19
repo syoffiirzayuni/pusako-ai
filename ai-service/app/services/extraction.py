@@ -12,7 +12,7 @@ load_dotenv()
 OLLAMA_BASE_URL = os.getenv(
     "OLLAMA_BASE_URL",
     "http://localhost:11434"
-)
+).rstrip("/")
 
 OLLAMA_MODEL = os.getenv(
     "OLLAMA_MODEL",
@@ -22,7 +22,8 @@ OLLAMA_MODEL = os.getenv(
 
 def extract_story(story: str) -> ExtractionResponse:
     """
-    Mengekstraksi cerita pengguna menggunakan Qwen3:4B.
+    Mengirim cerita pengguna ke model Qwen3 melalui Ollama
+    dan memvalidasi hasilnya menggunakan ExtractionResponse.
     """
 
     url = f"{OLLAMA_BASE_URL}/api/chat"
@@ -56,8 +57,12 @@ def extract_story(story: str) -> ExtractionResponse:
         response.raise_for_status()
 
         result = response.json()
-
         content = result["message"]["content"]
+
+        if not content:
+            raise RuntimeError(
+                "Model AI memberikan hasil kosong."
+            )
 
         extracted_data = ExtractionResponse.model_validate_json(
             content
@@ -73,15 +78,15 @@ def extract_story(story: str) -> ExtractionResponse:
 
     except requests.exceptions.Timeout as error:
         raise RuntimeError(
-            "Waktu pemrosesan AI habis. Silakan coba kembali."
+            "Waktu pemrosesan AI habis."
         ) from error
 
     except requests.exceptions.RequestException as error:
         raise RuntimeError(
-            f"Terjadi kesalahan saat menghubungi Ollama: {error}"
+            "Terjadi kesalahan saat menghubungi model AI."
         ) from error
 
-    except (KeyError, ValueError) as error:
+    except (KeyError, ValueError, TypeError) as error:
         raise RuntimeError(
-            "Respons dari AI tidak sesuai format yang diharapkan."
+            "Respons model AI tidak sesuai format JSON yang diharapkan."
         ) from error

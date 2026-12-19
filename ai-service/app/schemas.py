@@ -99,3 +99,32 @@ class ExtractionResponse(BaseModel):
     )
 
     pusako_assessment: PusakoAssessment
+
+
+class RAGSource(BaseModel):
+    chunk_id: str
+    source_code: str | None = None
+    source_filename: str
+    page_number: int | None = None
+    block_index: int | None = None
+
+
+class RAGResponse(BaseModel):
+    answer: str = Field(
+        description="Jawaban berdasarkan konteks referensi knowledge base"
+    )
+
+    sources: list[RAGSource] = Field(
+        default_factory=list,
+        description="Daftar sumber referensi yang digunakan"
+    )
+
+    insufficient_context: bool = Field(
+        default=False,
+        description="True jika referensi tidak cukup untuk menjawab"
+    )
+
+    clarification_needed: bool = Field(
+        default=False,
+        description="True jika diperlukan informasi tambahan dari pengguna"
+    )

@@ -116,6 +116,8 @@ def test_none_metadata_is_omitted(tmp_path):
     assert documents[0]["metadata"]["source_filename"] == "test.pdf"
 
 
+
+
 def test_index_embeddings_and_repeat_indexing(tmp_path):
     embeddings_dir = tmp_path / "embeddings"
     database_dir = tmp_path / "chroma_db"
@@ -129,15 +131,18 @@ def test_index_embeddings_and_repeat_indexing(tmp_path):
     first_result = index_embeddings(
         embeddings_dir=embeddings_dir,
         persist_directory=database_dir,
+        allowed_source_codes={"TEST"},
     )
 
     second_result = index_embeddings(
         embeddings_dir=embeddings_dir,
         persist_directory=database_dir,
+        allowed_source_codes={"TEST"},
     )
 
     assert first_result["indexed_chunks"] == 2
     assert first_result["stored_chunks"] == 2
+    assert second_result["indexed_chunks"] == 2
     assert second_result["stored_chunks"] == 2
 
 
