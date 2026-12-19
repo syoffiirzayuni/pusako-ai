@@ -16,11 +16,6 @@ class AssistantRequest(BaseModel):
         return value
 
 
-class AssistantSourceEvidence(BaseModel):
-    chunk_id: str = Field(description="ID chunk yang dikembalikan retrieval")
-    quote: str = Field(description="Kutipan persis dari chunk sumber")
-
-
 class AssistantModelResponse(BaseModel):
     answer: str = Field(description="Jawaban literasi berdasarkan konteks")
     needs_clarification: bool = Field(
@@ -31,10 +26,6 @@ class AssistantModelResponse(BaseModel):
     insufficient_context: bool = Field(
         default=False,
         description="Apakah referensi yang ditemukan belum cukup",
-    )
-    source_evidence: list[AssistantSourceEvidence] = Field(
-        default_factory=list,
-        description="Kutipan persis dari sumber yang benar-benar digunakan",
     )
 
 

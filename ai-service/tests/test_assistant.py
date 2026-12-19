@@ -50,18 +50,15 @@ def _model_response(
     insufficient_context=False,
     source_evidence=None,
 ):
-    if source_evidence is None:
-        source_evidence = [{
-            "chunk_id": "T1-02:source:00003",
-            "quote": "Pusako tinggi dijelaskan sebagai harta yang diwariskan turun-temurun.",
-        }]
-    return {
+    response = {
         "answer": answer,
         "needs_clarification": needs_clarification,
         "clarifying_questions": clarifying_questions or [],
         "insufficient_context": insufficient_context,
-        "source_evidence": source_evidence,
     }
+    if source_evidence is not None:
+        response["source_evidence"] = source_evidence
+    return response
 
 
 def _mock_model(monkeypatch, response_data=None, exception=None):
@@ -98,6 +95,11 @@ def test_answers_relevant_question_and_returns_retrieved_source(monkeypatch):
     assert result.sources[0].source_filename == "T1-02_Cindy_Aoslavia_2021.pdf"
     assert result.sources[0].page_number == 2
     assert result.sources[0].chunk_id == "T1-02:source:00003"
+    assert result.sources[0].supporting_quote == _chunk()["text"]
+    assert "source_evidence" not in calls[0][1]["format"]["properties"]
+    model_context = calls[0][1]["messages"][1]["content"]
+    assert '"chunk_id"' not in model_context
+    assert '"page_number"' not in model_context
     assert calls[0][0].endswith("/api/chat")
 
 
@@ -112,7 +114,6 @@ def test_no_retrieved_references_are_acknowledged(monkeypatch):
         _model_response(
             answer="Jawaban model yang tidak boleh digunakan.",
             insufficient_context=False,
-            source_evidence=[],
         ),
     )
 
@@ -137,7 +138,6 @@ def test_unclear_question_returns_clarification(monkeypatch):
             needs_clarification=True,
             clarifying_questions=["Istilah atau praktik yang mana yang ingin Anda tanyakan?"],
             insufficient_context=True,
-            source_evidence=[],
         ),
     )
 
@@ -150,22 +150,8 @@ def test_unclear_question_returns_clarification(monkeypatch):
     assert result.sources == []
 
 
-@pytest.mark.parametrize(
-    ("chunk_id", "quote", "message"),
-    [
-        ("not-retrieved", "Pusako tinggi dijelaskan.", "not returned"),
-        (
-            "T1-02:source:00003",
-            "Kutipan yang tidak ada.",
-            "does not match",
-        ),
-    ],
-)
-def test_invalid_or_unretrieved_source_evidence_is_rejected(
+def test_invalid_model_source_id_is_ignored_and_sources_come_from_retrieval(
     monkeypatch,
-    chunk_id,
-    quote,
-    message,
 ):
     monkeypatch.setattr(
         assistant,
@@ -173,13 +159,47 @@ def test_invalid_or_unretrieved_source_evidence_is_rejected(
         lambda query, top_k: [_chunk()],
     )
     payload = _model_response(source_evidence=[{
-        "chunk_id": chunk_id,
-        "quote": quote,
+        "chunk_id": "not-returned-by-retrieval",
+        "quote": "Kutipan yang tidak didukung.",
     }])
     _mock_model(monkeypatch, payload)
 
-    with pytest.raises(AssistantError, match=message):
-        answer_literacy_question("Apa yang dimaksud pusako tinggi?")
+    result = answer_literacy_question("Apa yang dimaksud pusako tinggi?")
+
+    assert result.insufficient_context is False
+    assert len(result.sources) == 1
+    assert result.sources[0].chunk_id == _chunk()["chunk_id"]
+    assert result.sources[0].source_filename == _chunk()["metadata"]["source_filename"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Menurut REG-99, pusako tinggi diwariskan.",
+        "Menurut laporan.pdf, pusako tinggi diwariskan.",
+        "Pembahasan ada di halaman 99.",
+    ],
+)
+def test_unverified_source_reference_in_answer_is_not_returned(
+    monkeypatch,
+    answer,
+):
+    monkeypatch.setattr(
+        assistant,
+        "retrieve_relevant_chunks",
+        lambda query, top_k: [_chunk()],
+    )
+    _mock_model(
+        monkeypatch,
+        _model_response(answer=answer),
+    )
+
+    result = answer_literacy_question("Apa yang dimaksud pusako tinggi?")
+
+    assert result.insufficient_context is True
+    assert result.sources == []
+    assert "REG-99" not in result.answer
+    assert "tidak dapat diverifikasi" in result.answer
 
 
 def test_model_connection_failure_is_reported(monkeypatch):
