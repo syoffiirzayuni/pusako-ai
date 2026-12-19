@@ -44,3 +44,6 @@ out/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local ChromaDB vector database
+ai-service/knowledge_base/chroma_db/

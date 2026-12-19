@@ -6,3 +6,4 @@ python-dotenv
 pytest
 pypdf
 python-docx
+chromadb==1.5.9
