@@ -8,6 +8,11 @@ from app.database import Base
 
 class Asset(Base):
     __tablename__ = "assets"
+    __table_args__ = {
+        "mysql_engine": "InnoDB",
+        "mysql_charset": "utf8mb4",
+        "mysql_collate": "utf8mb4_unicode_ci"
+    }
 
     id = Column(Integer, primary_key=True, index=True)
 
@@ -17,8 +22,14 @@ class Asset(Base):
 
     lokasi = Column(String(255), nullable=True)
     deskripsi = Column(Text, nullable=True)
+    asal_usul = Column(Text, nullable=True)
 
     pemilik_id = Column(
+        Integer,
+        ForeignKey("persons.id"),
+        nullable=True
+    )
+    pengelola_id = Column(
         Integer,
         ForeignKey("persons.id"),
         nullable=True
@@ -38,3 +49,4 @@ class Asset(Base):
     )
 
     pemilik = relationship("Person", foreign_keys=[pemilik_id])
+    pengelola = relationship("Person", foreign_keys=[pengelola_id])

@@ -7,6 +7,11 @@ from app.database import Base
 
 class ExtractionDraft(Base):
     __tablename__ = "extraction_drafts"
+    __table_args__ = {
+        "mysql_engine": "InnoDB",
+        "mysql_charset": "utf8mb4",
+        "mysql_collate": "utf8mb4_unicode_ci"
+    }
 
     id = Column(
         Integer,

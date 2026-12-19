@@ -6,6 +6,11 @@ from app.database import Base
 
 class Person(Base):
     __tablename__ = "persons"
+    __table_args__ = {
+        "mysql_engine": "InnoDB",
+        "mysql_charset": "utf8mb4",
+        "mysql_collate": "utf8mb4_unicode_ci"
+    }
 
     id = Column(Integer, primary_key=True, index=True)
     nama = Column(String(150), nullable=False)
