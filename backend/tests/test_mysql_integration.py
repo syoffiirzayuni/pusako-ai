@@ -277,12 +277,16 @@ def test_mysql_concurrent_approval_of_same_draft_is_serialized(mysql_case):
 
     assert sorted(result[0] for result in results) == ["http", "ok"]
     assert ("http", 400) in results
-    assert session.query(Person).filter(
-        Person.nama == person_name
-    ).count() == 1
-    assert session.query(ExtractionDraft).filter_by(
-        id=draft_id
-    ).one().status == "disetujui"
+    inspection_session = session_factory()
+    try:
+        assert inspection_session.query(Person).filter(
+            Person.nama == person_name
+        ).count() == 1
+        assert inspection_session.query(ExtractionDraft).filter_by(
+            id=draft_id
+        ).one().status == "disetujui"
+    finally:
+        inspection_session.close()
 
 
 def test_mysql_two_drafts_can_reuse_one_explicitly_mapped_person(mysql_case):

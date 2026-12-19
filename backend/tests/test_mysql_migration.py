@@ -116,6 +116,7 @@ def test_mysql_migration_from_legacy_schema(case):
     asset_name = f"migration_test_{case}_asset"
     person_id = None
     asset_id = None
+    cleanup_allowed = False
 
     try:
         with engine.connect() as connection:
@@ -133,6 +134,7 @@ def test_mysql_migration_from_legacy_schema(case):
                     "no tables were changed"
                 )
 
+            cleanup_allowed = True
             _create_legacy_tables(connection)
 
             if case == "existing_data":
@@ -258,6 +260,20 @@ def test_mysql_migration_from_legacy_schema(case):
                 assert row is not None
                 assert row.nama_aset == asset_name
                 assert row.nama == person_name
-                assert selected_database.endswith("_migration_data_test")
+                assert selected_database.endswith(
+                    "_migration_existing_data_test"
+                )
     finally:
-        engine.dispose()
+        try:
+            if cleanup_allowed:
+                with engine.begin() as connection:
+                    for table_name in (
+                        "family_relationships",
+                        "assets",
+                        "persons"
+                    ):
+                        connection.exec_driver_sql(
+                            f"DROP TABLE IF EXISTS {table_name}"
+                        )
+        finally:
+            engine.dispose()
