@@ -1,14 +1,19 @@
 
 from typing import Literal
+
 from pydantic import BaseModel, Field, model_validator
 
 
 class Person(BaseModel):
-    name: str = Field(description="Nama orang yang disebutkan dalam cerita")
+    name: str = Field(
+        description="Nama orang yang disebutkan dalam cerita"
+    )
+
     relationship_to_user: str | None = Field(
         default=None,
         description="Hubungan orang tersebut dengan pencerita"
     )
+
     evidence: str
 
 
@@ -22,22 +27,29 @@ class FamilyRelationship(BaseModel):
 class Asset(BaseModel):
     name: str
     name_evidence: str | None = None
+
     origin: str | None = None
     origin_evidence: str | None = None
+
     reported_owner: str | None = None
     reported_owner_evidence: str | None = None
+
     manager: str | None = None
     manager_evidence: str | None = None
+
     evidence: str
 
     @model_validator(mode="after")
     def clear_evidence_for_missing_attributes(self):
         if self.origin is None:
             self.origin_evidence = None
+
         if self.reported_owner is None:
             self.reported_owner_evidence = None
+
         if self.manager is None:
             self.manager_evidence = None
+
         return self
 
 
@@ -51,6 +63,7 @@ class ReportedFact(BaseModel):
         "management",
         "other"
     ]
+
     statement: str
     evidence: str
 
@@ -92,13 +105,17 @@ class PusakoAssessment(BaseModel):
 class ExtractionResponse(BaseModel):
     summary: str
 
-    people: list[Person] = Field(default_factory=list)
+    people: list[Person] = Field(
+        default_factory=list
+    )
 
     relationships: list[FamilyRelationship] = Field(
         default_factory=list
     )
 
-    assets: list[Asset] = Field(default_factory=list)
+    assets: list[Asset] = Field(
+        default_factory=list
+    )
 
     reported_facts: list[ReportedFact] = Field(
         default_factory=list
