@@ -65,11 +65,11 @@ Pusako.AI menjadi ruang literasi budaya yang membantu keluarga dan masyarakat Mi
 
 ```text
 pusako-ai/
-├── ai-service/       # Layanan kecerdasan buatan
-├── assets/           # Aset visual dan referensi
-├── backend/          # Backend dan REST API
-├── docs/             # Dokumentasi proyek
-├── frontend/         # Antarmuka pengguna
+├── frontend/   # Antarmuka pengguna dan pekerjaan frontend
+├── backend/    # Backend dan REST API
+├── ai-service/ # Layanan kecerdasan buatan
+├── docs/       # Dokumentasi proyek dan integrasi
+├── assets/     # Aset visual dan referensi bersama
 ├── .gitignore
 └── README.md
 ```
@@ -89,31 +89,15 @@ Pastikan perangkat telah memiliki:
 
 ### B. Menjalankan Frontend
 
-Masuk ke direktori frontend:
+Masuk ke direktori frontend, instal dependency, lalu jalankan aplikasi:
 
 ```bash
 cd frontend
-```
-
-Instal dependency:
-
-```bash
 npm install
-```
-
-Jalankan aplikasi:
-
-```bash
 npm run dev
 ```
 
-Buka alamat berikut melalui browser:
-
-```text
-http://localhost:5173
-```
-
-Untuk membuat build produksi:
+Buka `http://localhost:5173` melalui browser. Untuk membuat build produksi:
 
 ```bash
 npm run build
@@ -121,119 +105,103 @@ npm run build
 
 ### C. Menjalankan Backend
 
-**1. Masuk ke direktori backend**
+#### Arsitektur integrasi
 
-```bash
-cd backend
-```
+- FastAPI menerima cerita melalui `POST /extraction-drafts/`.
+- `POST /extraction-drafts/{draft_id}/extract` memanggil Ollama/Qwen3 menggunakan konfigurasi environment.
+- Respons AI dinormalisasi oleh `app/services/ollama.py`, tetapi respons asli dan seluruh evidence/fakta ketidakpastian tetap disimpan pada `hasil_ekstraksi`.
+- Frontend/backend menyimpan keputusan pemetaan Person pada `pemetaan_person`.
+- Approval hanya menulis Person, relasi keluarga, dan Asset setelah pengguna menyetujui draft dalam satu transaksi database.
 
-**2. Buat virtual environment**
+#### Konfigurasi
 
-```bash
-python -m venv .venv
-```
-
-Aktifkan virtual environment pada Windows:
-
-```bash
-.venv\Scripts\activate
-```
-
-**3. Instal dependency**
-
-Jika tersedia file `requirements.txt`:
-
-```bash
-pip install -r requirements.txt
-```
-
-**4. Konfigurasi database**
-
-- Jalankan Apache dan MySQL melalui XAMPP.
-- Buat database MySQL sesuai nama database yang digunakan aplikasi.
-- Sesuaikan konfigurasi koneksi database pada file `.env`.
-
-**5. Jalankan backend**
-
-```bash
-uvicorn main:app --reload
-```
-
-Perintah tersebut mengasumsikan file utama bernama `main.py` dan objek FastAPI bernama `app`. Sesuaikan dengan struktur kode backend yang sebenarnya.
-
-Dokumentasi API FastAPI dapat diakses melalui:
+Salin `backend/.env.example` menjadi file `.env` di direktori backend dan isi konfigurasi database serta:
 
 ```text
-http://localhost:8000/docs
+OLLAMA_URL=http://localhost:11434/api/chat
+OLLAMA_MODEL=qwen3:4b
+OLLAMA_TIMEOUT_SECONDS=600
+SQL_ECHO=false
+AUTO_CREATE_TABLES=false
+```
+
+`SQL_ECHO` sebaiknya tetap `false` karena query dapat memuat cerita dan data keluarga. `AUTO_CREATE_TABLES` hanya untuk bootstrap database development baru; mode default tidak membuat koneksi atau tabel saat modul aplikasi diimpor. Database yang sudah ada harus dimigrasikan manual terlebih dahulu.
+
+Jalankan backend dari direktori proyek:
+
+```powershell
+cd backend
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+Dokumentasi API FastAPI tersedia di `http://localhost:8000/docs`.
+
+#### Endpoint utama
+
+- `POST /extraction-drafts/` membuat draft.
+- `POST /extraction-drafts/{draft_id}/extract` menjalankan ekstraksi AI.
+- `GET /extraction-drafts/{draft_id}/person-matches` melihat kandidat nama.
+- `PUT /extraction-drafts/{draft_id}/person-mapping` menyimpan pemetaan.
+- `PUT /extraction-drafts/{draft_id}` mengedit hasil atau melengkapi data.
+- `POST /extraction-drafts/{draft_id}/approve` menyimpan data yang disetujui.
+- `POST /extraction-drafts/{draft_id}/reject` menolak draft.
+- `GET|POST|PUT|DELETE /family-relationships` mengelola relasi selain ibu dan ayah.
+- CRUD `/assets` mendukung pemilik, pengelola, dan asal-usul aset.
+
+#### Migrasi database
+
+`Base.metadata.create_all()` hanya membuat tabel yang belum ada dan tidak menambahkan kolom ke tabel lama. Karena itu pembuatan tabel otomatis dinonaktifkan secara default. Untuk database MySQL yang sudah ada:
+
+1. Pastikan database yang benar sedang dipilih dan backup dahulu, misalnya dari Command Prompt: `mysqldump -u USER -p DB_NAME > pusako_ai_backup.sql`.
+2. Pastikan `persons`, `assets`, dan `extraction_drafts` menggunakan InnoDB serta ID terkait berjenis `INT` signed. Periksa dengan `SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('persons','assets','extraction_drafts');`. Pastikan pula `assets.pengelola_id` tidak memiliki skema/constraint berbeda.
+3. Jalankan SQL secara manual satu kali dari Command Prompt: `mysql -u USER -p DB_NAME < backend\migrations\001_add_ai_integration_fields.sql`.
+4. Verifikasi kolom baru, foreign key, dan tabel `family_relationships` sebelum menjalankan backend.
+
+Script ini bersifat aditif, tidak memuat `DROP`, dan memeriksa kolom/foreign key aset yang sudah ada. Tabel baru memakai InnoDB, `utf8mb4`, dan collation `utf8mb4_unicode_ci`; tabel lama tidak dikonversi. DDL MySQL dapat melakukan implicit commit; backup tetap diperlukan. Tabel `family_relationships` yang sudah ada tidak diubah oleh `CREATE TABLE IF NOT EXISTS`; verifikasi skemanya secara manual. Migration menargetkan MySQL 8.0.16+ agar `CHECK` ditegakkan; MariaDB belum divalidasi. Jangan jalankan pada database produksi tanpa meninjau skema dan backup yang dapat dipulihkan.
+
+Test MySQL bersifat opt-in dan tidak membuat atau menghapus database. Buat schema kosong khusus secara manual, misalnya `pusako_ai_test`, `pusako_ai_migration_empty_test`, `pusako_ai_migration_existing_data_test`, dan `pusako_ai_migration_partial_test`. Set `TEST_DATABASE_URL`/`MYSQL_TEST_DATABASE` untuk test model/approval; set pasangan `MYSQL_MIGRATION_EMPTY_DATABASE_URL`/`MYSQL_MIGRATION_EMPTY_DATABASE`, `MYSQL_MIGRATION_EXISTING_DATA_DATABASE_URL`/`MYSQL_MIGRATION_EXISTING_DATA_DATABASE`, dan `MYSQL_MIGRATION_PARTIAL_DATABASE_URL`/`MYSQL_MIGRATION_PARTIAL_DATABASE` untuk migration test. Nama pada variabel konfirmasi harus tepat sama dengan nama database pada URL. Integration test membuat tabel di schema `_test` yang dikonfirmasi dan membersihkan hanya record berprefix unik. Migration test membangun skema legacy dan menjalankan migration hanya pada tiga database `_migration_*_test` yang dikonfirmasi. Jangan arahkan variabel tersebut ke database development/production.
+
+#### Arah relasi keluarga
+
+`person_1_id` adalah subject/pihak yang dijelaskan oleh `jenis_hubungan`, sedangkan `person_2_id` adalah target. Contoh: untuk menyatakan Rina adalah saudara Siti, kirim Rina sebagai `person_1_id`, Siti sebagai `person_2_id`, dan `jenis_hubungan: "saudara"`. Hubungan generik tetap `belum diverifikasi` saat dibuat; `ibu_id` dan `ayah_id` tetap disimpan pada tabel `persons`.
+
+#### Pengujian backend
+
+```powershell
+cd backend
+.venv\Scripts\python.exe -m pytest -q tests
 ```
 
 ### D. Menjalankan AI Service
 
-**1. Masuk ke direktori AI Service**
+Masuk ke direktori AI Service, buat dan aktifkan virtual environment, lalu instal dependency:
 
 ```bash
 cd ai-service
-```
-
-**2. Buat virtual environment**
-
-```bash
 python -m venv .venv
-```
-
-Aktifkan pada Windows:
-
-```bash
 .venv\Scripts\activate
-```
-
-**3. Instal dependency**
-
-```bash
 pip install -r requirements.txt
 ```
 
-**4. Jalankan Ollama**
-
-Pastikan Ollama sudah terinstal dan jalankan model Qwen3:4B:
+Pastikan Ollama sudah terinstal. Unduh dan jalankan model Qwen3:4B:
 
 ```bash
 ollama pull qwen3:4b
-```
-
-Jalankan model:
-
-```bash
 ollama run qwen3:4b
 ```
 
-Ollama menyediakan layanan lokal yang secara default dapat diakses melalui:
-
-```text
-http://localhost:11434
-```
-
-**5. Jalankan AI Service**
-
-Pada terminal AI Service:
+Ollama menyediakan layanan lokal yang secara default dapat diakses melalui `http://localhost:11434`. Jalankan AI Service pada terminal terpisah:
 
 ```bash
 uvicorn main:app --reload --port 8001
 ```
 
-Perintah ini mengasumsikan entry point `main.py` dengan objek FastAPI bernama `app`. Sesuaikan jika nama file atau objek aplikasinya berbeda.
-
-Dokumentasi API AI Service dapat diakses melalui:
-
-```text
-http://localhost:8001/docs
-```
+Perintah ini mengasumsikan entry point `main.py` dengan objek FastAPI bernama `app`. Sesuaikan jika nama file atau objek aplikasinya berbeda. Dokumentasi API AI Service tersedia di `http://localhost:8001/docs`.
 
 ## 5. Implementasi Artificial Intelligence (AI)
 
-Pusako.AI mengintegrasikan Artificial Intelligence melalui layanan AI Service yang dibangun menggunakan Python dan FastAPI.
-
-Implementasi AI memanfaatkan **Large Language Model (LLM) Qwen3:4B** yang dijalankan secara lokal menggunakan Ollama.
+Pusako.AI mengintegrasikan Artificial Intelligence melalui layanan AI Service yang dibangun menggunakan Python dan FastAPI. Implementasi AI memanfaatkan **Large Language Model (LLM) Qwen3:4B** yang dijalankan secara lokal menggunakan Ollama.
 
 ### Teknologi dan Metode Implementasi
 
@@ -252,17 +220,29 @@ Implementasi AI memanfaatkan **Large Language Model (LLM) Qwen3:4B** yang dijala
 5. Hasil ekstraksi divalidasi menggunakan Pydantic dalam format JSON.
 6. Hasil pemrosesan dikirim kembali melalui API untuk digunakan oleh aplikasi.
 
-## 6. Tim Pengembang
+### Batasan validasi AI
+
+AI tidak boleh dianggap sebagai keputusan hukum/adat yang mengikat. Nama, pemilik, pengelola, dan relasi yang belum diketahui tidak diubah menjadi fakta. Jika jenis kelamin Person baru belum diketahui, frontend harus melengkapinya saat menyimpan person mapping. Pengelola aset tidak otomatis menjadi pemilik.
+
+## 6. Rencana Teknologi
+
+Teknologi pada tabel di atas mencerminkan stack yang digunakan atau direncanakan untuk masing-masing komponen. Penyesuaian lanjutan dapat disepakati selama pengembangan dan hackathon.
+
+- **Frontend:** JavaScript atau TypeScript dengan React dan Vite.
+- **Backend:** Python dengan FastAPI dan MySQL.
+- **AI Service:** Python dengan FastAPI, Ollama, dan Qwen3:4B.
+- **Kolaborasi dan dokumentasi:** GitHub dan Markdown.
+
+## 7. Tim Pengembang dan Pembagian Tugas
 
 | Nama | Tanggung Jawab |
 |---|---|
-| Syoffi | Frontend Developer |
-| Gibran | Backend Developer |
-| Zahra | AI Engineer |
-| Adli | Dokumentasi dan Integrasi |
+| Syoffi | Frontend Developer — antarmuka dan pengalaman pengguna di `frontend/`. |
+| Gibran | Backend Developer — backend dan REST API di `backend/`. |
+| Zahra | AI Engineer — layanan AI di `ai-service/`. |
+| Adli | Dokumentasi dan Integrasi — dokumentasi serta integrasi melalui `docs/`. |
+| Bersama | Aset visual dan referensi proyek di `assets/`. |
 
-## 7. Status Pengembangan
+## 8. Status Pengembangan
 
-Pusako.AI dikembangkan secara kolaboratif melalui integrasi tiga komponen utama, yaitu frontend, backend, dan AI Service.
-
-Proyek ini bertujuan menghadirkan solusi digital berbantuan kecerdasan buatan untuk mendukung literasi, dokumentasi, dan pelestarian warisan budaya Minangkabau.
+Pusako.AI dikembangkan secara kolaboratif melalui integrasi tiga komponen utama, yaitu frontend, backend, dan AI Service. Proyek ini bertujuan menghadirkan solusi digital berbantuan kecerdasan buatan untuk mendukung literasi, dokumentasi, dan pelestarian warisan budaya Minangkabau.
