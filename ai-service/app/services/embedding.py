@@ -274,6 +274,89 @@ def embed_text_batch(
     )
 
 
+def _query_input(text: str) -> str:
+    """Format text using EmbeddingGemma retrieval query instruction."""
+    return f"task: search result | query: {text.strip()}"
+
+
+def embed_query(
+    query: str,
+    *,
+    model: str = EMBEDDING_MODEL,
+    base_url: str = OLLAMA_BASE_URL,
+    timeout: int = DEFAULT_TIMEOUT,
+    expected_dimensions: int | None = None,
+) -> tuple[list[float], int]:
+    """Generate one retrieval query embedding using Ollama."""
+
+    if not isinstance(query, str) or not query.strip():
+        raise EmbeddingError("Query must not be empty.")
+
+    if not isinstance(model, str) or not model.strip():
+        raise EmbeddingError("Embedding model name must not be empty.")
+
+    _validate_positive_integer(timeout, "timeout")
+
+    if expected_dimensions is not None:
+        _validate_positive_integer(expected_dimensions, "expected_dimensions")
+
+    payload = {
+        "model": model,
+        "input": [_query_input(query)],
+        "truncate": False,
+    }
+
+    try:
+        response = requests.post(
+            f"{base_url.rstrip('/')}/api/embed",
+            json=payload,
+            timeout=timeout,
+        )
+    except requests.exceptions.ConnectionError as error:
+        raise EmbeddingError(
+            f"Cannot connect to Ollama at {base_url}. Ensure Ollama is running."
+        ) from error
+    except requests.exceptions.Timeout as error:
+        raise EmbeddingError(
+            f"Timed out while requesting embeddings from {base_url}."
+        ) from error
+    except requests.exceptions.RequestException as error:
+        raise EmbeddingError(
+            f"Ollama query embedding request failed: {error}"
+        ) from error
+
+    if not response.ok:
+        detail = _response_detail(response)
+
+        if response.status_code == 404 or (
+            "model" in detail.lower() and "not found" in detail.lower()
+        ):
+            raise EmbeddingError(
+                f"Embedding model '{model}' is unavailable in Ollama. "
+                f"Pull it with 'ollama pull {model}'. Details: {detail}"
+            )
+
+        raise EmbeddingError(
+            f"Ollama /api/embed returned HTTP {response.status_code}: {detail}"
+        )
+
+    try:
+        response_payload = response.json()
+    except ValueError as error:
+        raise EmbeddingError(
+            "Ollama returned invalid JSON for query embedding."
+        ) from error
+
+    vectors, dimensions = _validate_vectors(
+        response_payload,
+        expected_count=1,
+        expected_dimensions=expected_dimensions,
+    )
+
+    return vectors[0], dimensions
+
+
+
 def embed_document(
     document: dict[str, Any],
     *,

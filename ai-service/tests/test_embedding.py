@@ -7,6 +7,7 @@ import requests
 from app.services.embedding import (
     EmbeddingError,
     embed_document,
+    embed_query,
     embed_text_batch,
     process_chunk_directory,
 )
@@ -297,3 +298,56 @@ def test_documents_are_embedded_separately_and_docx_has_no_page_number(
     assert results[0]["chunks"][0]["source_filename"] != results[1]["chunks"][0]["source_filename"]
     assert calls[0][1]["input"] == ["title: none | text: PDF content."]
     assert calls[1][1]["input"] == ["title: none | text: DOCX paragraph."]
+
+
+def test_query_embedding_uses_retrieval_prefix(monkeypatch):
+    calls = []
+
+    def post(url, json, timeout):
+        calls.append((url, json, timeout))
+        return FakeResponse({
+            "model": "embeddinggemma",
+            "embeddings": [[0.1, 0.2, 0.3]],
+        })
+
+    monkeypatch.setattr(
+        "app.services.embedding.requests.post",
+        post,
+    )
+
+    vector, dimensions = embed_query(
+        "Apa peran mamak dalam kaum?",
+        model="embeddinggemma",
+        base_url="http://ollama.test",
+        expected_dimensions=3,
+    )
+
+    assert len(calls) == 1
+    assert calls[0][0] == "http://ollama.test/api/embed"
+    assert calls[0][1]["input"] == [
+        "task: search result | query: Apa peran mamak dalam kaum?"
+    ]
+    assert calls[0][1]["truncate"] is False
+    assert vector == [0.1, 0.2, 0.3]
+    assert dimensions == 3
+
+
+def test_query_embedding_rejects_empty_query():
+    with pytest.raises(EmbeddingError, match="Query must not be empty"):
+        embed_query("   ")
+
+
+def test_query_embedding_rejects_wrong_dimensions(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.embedding.requests.post",
+        lambda *args, **kwargs: FakeResponse({
+            "embeddings": [[0.1, 0.2]],
+        }),
+    )
+
+    with pytest.raises(EmbeddingError, match="expected 3"):
+        embed_query(
+            "Apa itu pusako tinggi?",
+            expected_dimensions=3,
+        )
+
