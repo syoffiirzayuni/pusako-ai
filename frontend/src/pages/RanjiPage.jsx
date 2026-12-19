@@ -1,33 +1,179 @@
-import { useState } from 'react'
-import { ArrowRight, Download, GitBranch, Mic2, Minus, Plus, Save, X } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { AlertCircle, ArrowRight, Check, Download, GitBranch, LoaderCircle, Mic2, Minus, Plus, RefreshCw, Save, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { apiRequest } from '../services/apiClient'
+import { TranslatedUi } from '../i18n/LanguageContext'
 
 const initialMembers = [
   { id: 'P-01', name: 'Siti Rahmah', relation: 'Nenek', detail: 'Suku Chaniago' },
   { id: 'P-02', name: 'Nuraini', relation: 'Ibu', detail: 'Garis ibu' },
-  { id: 'P-03', name: 'Idris Dt. Rajo Nan Sati', relation: 'Mamak', detail: 'Mohon dicek' },
+  { id: 'P-03', name: 'Idris Dt. Rajo Nan Sati', relation: 'Mamak', detail: 'Mohon dicek', needsReview: true },
   { id: 'P-04', name: 'Nisa', relation: 'Kemenakan', detail: 'Anak' },
 ]
 
 const sampleStory = 'Nenek saya Siti Rahmah, suku Chaniago. Ibu saya Nuraini. Mamak saya Idris Dt. Rajo Nan Sati. Saya Nisa, anak Nuraini. Nenek dahulu mengurus Sawah Kaum di Banda Gadang. Kami juga punya Rumah Gadang Kaum dan Tanah Pusaka di Lurah.'
 
 const sampleAssets = [
-  { id: 'A-01', name: 'Sawah Kaum di Banda Gadang' },
-  { id: 'A-02', name: 'Rumah Gadang Kaum' },
-  { id: 'A-03', name: 'Tanah Pusaka di Lurah' },
+  { id: 'A-01', name: 'Sawah Kaum di Banda Gadang', type: '' },
+  { id: 'A-02', name: 'Rumah Gadang Kaum', type: '' },
+  { id: 'A-03', name: 'Tanah Pusaka di Lurah', type: '' },
 ]
 
-function PersonCard({ className = '', member, onSelect }) {
+function displayValue(value) {
+  if (value == null) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (Array.isArray(value)) return value.map(displayValue).filter(Boolean).join(', ')
+  if (typeof value === 'object') return JSON.stringify(value)
+  return ''
+}
+
+function mapExtractionDraft(draft) {
+  const result = draft?.hasil_ekstraksi
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    throw new Error('Backend tidak mengembalikan hasil_ekstraksi yang valid.')
+  }
+
+  const keluarga = result.keluarga ?? []
+  const harta = result.harta ?? []
+  const relationships = result.relationships ?? []
+  if (![keluarga, harta, relationships].every(Array.isArray)) {
+    throw new Error('Format keluarga, harta, atau relationships dari backend tidak valid.')
+  }
+
+  const summary = displayValue(result.summary).trim()
+  if (!keluarga.length && !harta.length && !relationships.length && !summary) {
+    throw new Error('AI selesai memproses cerita, tetapi tidak menemukan data untuk ditampilkan. Periksa cerita lalu coba lagi.')
+  }
+
+  const members = keluarga.map((person, index) => {
+    if (!person || typeof person.nama !== 'string' || !person.nama.trim()) {
+      throw new Error('Data anggota keluarga dari backend tidak memiliki nama yang valid.')
+    }
+
+    const details = [
+      person.jenis_kelamin && `Jenis kelamin: ${person.jenis_kelamin}`,
+      person.ibu && `Ibu: ${person.ibu}`,
+      person.ayah && `Ayah: ${person.ayah}`,
+    ].filter(Boolean)
+
+    return {
+      id: `P-${String(index + 1).padStart(2, '0')}`,
+      name: person.nama,
+      sourceName: person.nama,
+      relation: person.hubungan || 'Hubungan belum disebut',
+      relationshipValue: person.hubungan || null,
+      detail: details.join(' · ') || 'Detail belum disebut',
+      gender: person.jenis_kelamin || '',
+      needsReview: false,
+    }
+  })
+
+  const assets = harta.map((asset, index) => {
+    if (!asset || typeof asset.nama_aset !== 'string' || !asset.nama_aset.trim()) {
+      throw new Error('Data aset dari backend tidak memiliki nama_aset yang valid.')
+    }
+
+    return {
+      id: `A-${String(index + 1).padStart(2, '0')}`,
+      name: asset.nama_aset,
+      type: asset.jenis_aset || asset.kategori || '',
+    }
+  })
+
+  const mappedRelationships = relationships.map((relationship) => {
+    if (
+      !relationship
+      || typeof relationship.person_1 !== 'string'
+      || typeof relationship.person_2 !== 'string'
+      || typeof relationship.relationship !== 'string'
+    ) {
+      throw new Error('Format relationships dari backend tidak valid.')
+    }
+    return relationship
+  })
+
+  return { members, assets, relationships: mappedRelationships, summary }
+}
+
+function mapRanjiTree(nodes) {
+  if (!Array.isArray(nodes)) {
+    throw new Error('Backend tidak mengembalikan array data pohon Ranji yang valid.')
+  }
+
+  function mapNode(node) {
+    if (!node || node.id == null || typeof node.nama !== 'string' || !node.nama.trim()) {
+      throw new Error('Data pohon Ranji dari backend tidak valid.')
+    }
+
+    const children = node.anak ?? []
+    if (!Array.isArray(children)) {
+      throw new Error('Format anggota anak pada pohon Ranji tidak valid.')
+    }
+
+    const details = [
+      node.jenis_kelamin && `Jenis kelamin: ${node.jenis_kelamin}`,
+      node.tanggal_lahir && `Tanggal lahir: ${node.tanggal_lahir}`,
+      node.ibu?.nama && `Ibu: ${node.ibu.nama}`,
+      node.ayah?.nama && `Ayah: ${node.ayah.nama}`,
+    ].filter(Boolean)
+
+    return {
+      id: `DB-${node.id}`,
+      name: node.nama,
+      relation: 'Anggota Ranji',
+      detail: details.join(' · ') || 'Detail belum tersedia',
+      children: children.map(mapNode),
+    }
+  }
+
+  return nodes.map(mapNode)
+}
+
+function countRanjiMembers(nodes) {
+  return nodes.reduce(
+    (total, node) => total + 1 + countRanjiMembers(node.children),
+    0,
+  )
+}
+
+function updateRanjiMember(nodes, member) {
+  return nodes.map((node) => {
+    if (node.id === member.id) {
+      return { ...node, ...member, children: node.children }
+    }
+    return { ...node, children: updateRanjiMember(node.children, member) }
+  })
+}
+
+function RanjiTreeBranch({ members, onSelect }) {
+  if (!members.length) return null
+
   return (
-    <button className={`ranji-person-card ${className}`} onClick={() => onSelect(member)} type="button">
+    <TranslatedUi>
+    <ul className="ranji-tree-branch">
+      {members.map((member) => (
+        <li key={member.id}>
+          <PersonCard member={member} onSelect={onSelect} />
+          <RanjiTreeBranch members={member.children} onSelect={onSelect} />
+        </li>
+      ))}
+    </ul>
+    </TranslatedUi>
+  )
+}
+
+function PersonCard({ member, onSelect }) {
+  return (
+    <TranslatedUi>
+    <button className="ranji-person-card" onClick={() => onSelect(member)} type="button">
       <span className="ranji-person-role">
         {member.relation} · {member.id}
       </span>
       <span className="ranji-person-name">{member.name}</span>
-      {member.id === 'P-03'
-        ? <span className="ranji-person-check">Mohon dicek</span>
-        : <span className="ranji-person-detail">{member.detail}</span>}
+      <span className="ranji-person-detail">{member.detail}</span>
     </button>
+    </TranslatedUi>
   )
 }
 
@@ -43,6 +189,7 @@ function MemberDialog({ member, onClose, onSave }) {
   }
 
   return (
+    <TranslatedUi>
     <div className="modal-backdrop" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose()
     }}>
@@ -78,27 +225,286 @@ function MemberDialog({ member, onClose, onSave }) {
         </form>
       </section>
     </div>
+    </TranslatedUi>
   )
 }
 
 function RanjiPage() {
   const [members, setMembers] = useState(initialMembers)
+  const [assets, setAssets] = useState(sampleAssets)
+  const [relationships, setRelationships] = useState([])
+  const [summary, setSummary] = useState('')
   const [story, setStory] = useState(sampleStory)
+  const [extractedStory, setExtractedStory] = useState('')
   const [interviewee, setInterviewee] = useState('Nuraini')
   const [dialog, setDialog] = useState(null)
   const [saved, setSaved] = useState(false)
   const [notice, setNotice] = useState('')
+  const [noticeType, setNoticeType] = useState('success')
+  const [draftId, setDraftId] = useState(null)
+  const [draftStatus, setDraftStatus] = useState('')
+  const [hasLiveResults, setHasLiveResults] = useState(false)
+  const [hasAttemptedExtraction, setHasAttemptedExtraction] = useState(false)
+  const [personMatches, setPersonMatches] = useState([])
+  const [mappingDecisions, setMappingDecisions] = useState({})
+  const [ranjiTree, setRanjiTree] = useState(null)
+  const [treeHasLocalChanges, setTreeHasLocalChanges] = useState(false)
+  const [treeLoading, setTreeLoading] = useState(true)
+  const [treeError, setTreeError] = useState('')
+  const [showMapping, setShowMapping] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [actionLoading, setActionLoading] = useState(false)
+  const [mappingLoading, setMappingLoading] = useState(false)
   const [showVoiceHelp, setShowVoiceHelp] = useState(false)
   const [zoom, setZoom] = useState(100)
+  const storyMatchesDraft = hasLiveResults && extractedStory === story.trim()
+
+  const refreshRanjiTree = useCallback(async (showSuccessNotice = false) => {
+    setTreeLoading(true)
+    setTreeError('')
+    try {
+      const response = await apiRequest('/ranji/tree')
+      if (response?.success !== true) {
+        throw new Error(response?.message || 'Backend tidak mengonfirmasi keberhasilan pemuatan pohon Ranji.')
+      }
+
+      setRanjiTree(mapRanjiTree(response.data))
+      setTreeHasLocalChanges(false)
+      if (showSuccessNotice) {
+        setNoticeType('success')
+        setNotice('Pohon Ranji berhasil dimuat ulang dari backend.')
+      }
+      return true
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Kesalahan respons backend.'
+      setTreeError(message)
+      if (showSuccessNotice) {
+        setNoticeType('error')
+        setNotice(`Pohon Ranji gagal dimuat ulang: ${message}`)
+      }
+      return false
+    } finally {
+      setTreeLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    refreshRanjiTree()
+  }, [refreshRanjiTree])
+
+  async function runExtraction() {
+    if (story.trim().length < 10) {
+      setNoticeType('error')
+      setNotice('Cerita keluarga minimal 10 karakter sebelum dapat diproses.')
+      return
+    }
+
+    setLoading(true)
+    setNotice('')
+    setDraftId(null)
+    setDraftStatus('')
+    setHasLiveResults(false)
+    setExtractedStory('')
+    setHasAttemptedExtraction(true)
+    setPersonMatches([])
+    setMappingDecisions({})
+    setShowMapping(false)
+    setMembers([])
+    setAssets([])
+    setRelationships([])
+    setSummary('')
+    setSaved(false)
+
+    try {
+      const createdDraft = await apiRequest('/extraction-drafts/', {
+        method: 'POST',
+        body: JSON.stringify({ cerita: story.trim() }),
+      })
+      if (createdDraft?.id == null) {
+        throw new Error('Backend tidak mengembalikan ID draft.')
+      }
+
+      setDraftId(createdDraft.id)
+      await apiRequest(`/extraction-drafts/${createdDraft.id}/extract`, { method: 'POST' })
+      const extractedDraft = await apiRequest(`/extraction-drafts/${createdDraft.id}`)
+      const result = mapExtractionDraft(extractedDraft)
+
+      setMembers(result.members)
+      setAssets(result.assets)
+      setRelationships(result.relationships)
+      setSummary(result.summary)
+      setDraftStatus(extractedDraft.status || 'menunggu_review')
+      setExtractedStory(story.trim())
+      setHasLiveResults(true)
+      setNoticeType('success')
+      setNotice('Hasil ekstraksi berhasil diterima. Tinjau kembali setiap informasi sebelum menyetujui.')
+    } catch (error) {
+      setNoticeType('error')
+      setNotice(error instanceof Error ? error.message : 'Terjadi kesalahan saat menghubungi backend.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function updateDraftStatus(action) {
+    if (!draftId || actionLoading) return
+    if (
+      action === 'reject'
+      && !window.confirm('Tolak hasil ekstraksi ini? Draft akan ditandai sebagai ditolak.')
+    ) return
+
+    setActionLoading(true)
+    setNotice('')
+    try {
+      const updatedDraft = await apiRequest(`/extraction-drafts/${draftId}/${action}`, {
+        method: 'POST',
+      })
+      setDraftStatus(updatedDraft.status || (action === 'approve' ? 'disetujui' : 'ditolak'))
+      if (action === 'approve') {
+        await refreshRanjiTree()
+      } else {
+        setNoticeType('success')
+        setNotice('Draft hasil ekstraksi berhasil ditolak.')
+      }
+    } catch (error) {
+      setNoticeType('error')
+      setNotice(error instanceof Error ? error.message : 'Status draft gagal diperbarui.')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  async function beginApproval() {
+    if (!draftId || actionLoading || mappingLoading) return
+    if (!storyMatchesDraft) {
+      setNoticeType('error')
+      setNotice('Cerita telah berubah setelah pemrosesan. Susun Ranji kembali sebelum menyetujui hasil ini.')
+      return
+    }
+    const extractedMembers = members.filter((member) => member.sourceName)
+    if (!extractedMembers.length) {
+      await updateDraftStatus('approve')
+      return
+    }
+
+    setMappingLoading(true)
+    setNotice('')
+    try {
+      const response = await apiRequest(`/extraction-drafts/${draftId}/person-matches`)
+      if (!Array.isArray(response?.hasil_pencocokan)) {
+        throw new Error('Backend tidak mengembalikan daftar kandidat Person yang valid.')
+      }
+
+      setPersonMatches(response.hasil_pencocokan)
+      setMappingDecisions(Object.fromEntries(
+        extractedMembers.map((member) => [
+          member.sourceName,
+          { choice: '', gender: member.gender || '' },
+        ]),
+      ))
+      setShowMapping(true)
+    } catch (error) {
+      setNoticeType('error')
+      setNotice(error instanceof Error ? error.message : 'Kandidat Person gagal dimuat.')
+    } finally {
+      setMappingLoading(false)
+    }
+  }
+
+  async function submitApproval() {
+    if (!draftId || actionLoading) return
+    if (!storyMatchesDraft) {
+      setNoticeType('error')
+      setNotice('Cerita telah berubah setelah pemrosesan. Susun Ranji kembali sebelum menyetujui hasil ini.')
+      return
+    }
+
+    const personMatchesByName = new Map(
+      personMatches.map((entry) => [entry.nama_ekstraksi, entry]),
+    )
+    const pemetaanPerson = {}
+
+    for (const member of members.filter((item) => item.sourceName)) {
+      const sourceName = member.sourceName
+      const decision = mappingDecisions[sourceName]
+      if (!decision?.choice) {
+        setNoticeType('error')
+        setNotice(`Pilih keputusan pemetaan untuk ${member.name}.`)
+        return
+      }
+
+      if (decision.choice === 'buat_baru') {
+        const gender = decision.gender || member.gender
+        if (!gender) {
+          setNoticeType('error')
+          setNotice(`Pilih jenis kelamin ${member.name} sesuai informasi keluarga sebelum melanjutkan.`)
+          return
+        }
+        pemetaanPerson[sourceName] = {
+          aksi: 'buat_baru',
+          person_id: null,
+          jenis_kelamin: gender,
+          hubungan: member.relationshipValue,
+        }
+        continue
+      }
+
+      const candidateId = Number(decision.choice.replace('existing:', ''))
+      const candidate = personMatchesByName
+        .get(sourceName)
+        ?.kandidat
+        ?.find((item) => item.id === candidateId)
+      if (!Number.isInteger(candidateId) || !candidate) {
+        setNoticeType('error')
+        setNotice(`Kandidat Person untuk ${member.name} tidak valid. Muat ulang pemetaan dan coba lagi.`)
+        return
+      }
+
+      pemetaanPerson[sourceName] = {
+        aksi: 'gunakan_ada',
+        person_id: candidateId,
+        jenis_kelamin: candidate.jenis_kelamin || member.gender || null,
+        hubungan: member.relationshipValue,
+      }
+    }
+
+    setActionLoading(true)
+    setNotice('')
+    try {
+      await apiRequest(`/extraction-drafts/${draftId}/person-mapping`, {
+        method: 'PUT',
+        body: JSON.stringify({ pemetaan_person: pemetaanPerson }),
+      })
+      const updatedDraft = await apiRequest(`/extraction-drafts/${draftId}/approve`, {
+        method: 'POST',
+      })
+      setDraftStatus(updatedDraft.status || 'disetujui')
+      setShowMapping(false)
+      await refreshRanjiTree()
+    } catch (error) {
+      setNoticeType('error')
+      setNotice(error instanceof Error ? error.message : 'Persetujuan draft gagal.')
+    } finally {
+      setActionLoading(false)
+    }
+  }
 
   function saveMember(member) {
-    setMembers((current) => {
-      if (member.id) return current.map((item) => item.id === member.id ? member : item)
-      const nextId = `P-${String(current.length + 1).padStart(2, '0')}`
-      return [...current, { ...member, id: nextId }]
-    })
+    if (member.id) {
+      setRanjiTree((current) => updateRanjiMember(current ?? [], member))
+    } else {
+      const newMember = {
+        ...member,
+        id: `LOCAL-${Date.now()}`,
+        children: [],
+      }
+      setRanjiTree((current) => [...(current ?? []), newMember])
+    }
+    setTreeHasLocalChanges(true)
     setDialog(null)
     setSaved(false)
+    setNoticeType('success')
+    setNotice('Perubahan anggota hanya berlaku pada tampilan ini; data backend tidak diubah.')
   }
 
   function saveDraft() {
@@ -110,7 +516,10 @@ function RanjiPage() {
     window.print()
   }
 
+  const displayedTreeCount = ranjiTree ? countRanjiMembers(ranjiTree) : 0
+
   return (
+    <TranslatedUi>
     <main className="ranji-page">
       <div className="ranji-container">
         <header className="ranji-page-intro">
@@ -123,7 +532,21 @@ function RanjiPage() {
               <span>Nagari Koto Gadang</span>
             </div>
           </div>
-          <span className="ranji-session-tag">Data contoh · sesi ini</span>
+          <span className="ranji-session-tag">
+            {draftId != null
+              ? `Draft backend · #${draftId}`
+              : treeLoading
+                ? 'Memuat pohon Ranji'
+                : treeError
+                  ? 'Pohon Ranji belum tersedia'
+                  : treeHasLocalChanges
+                    ? 'Perubahan lokal belum tersimpan'
+                  : ranjiTree !== null
+                    ? 'Pohon tersambung ke backend'
+                  : hasAttemptedExtraction
+                    ? 'Menunggu hasil backend'
+                    : 'Data demo · contoh awal'}
+          </span>
         </header>
 
         <div className="ranji-layout">
@@ -150,22 +573,32 @@ function RanjiPage() {
                 <input onChange={(event) => setInterviewee(event.target.value)} value={interviewee} />
               </label>
               <button className="ranji-action-button ranji-primary-button ranji-submit-button" onClick={() => {
-                setNotice('Cerita contoh siap ditinjau. Hasil di bawah adalah data demo, bukan hasil pemrosesan AI.')
-              }} type="button">
-                Susun Ranji <ArrowRight aria-hidden="true" size={10} />
+                runExtraction()
+              }} disabled={loading || actionLoading} type="button">
+                {loading
+                  ? <><LoaderCircle aria-hidden="true" className="ranji-spinner" size={15} /> Memproses cerita...</>
+                  : <>Susun Ranji <ArrowRight aria-hidden="true" size={10} /></>}
               </button>
             </section>
 
             <article className="ranji-panel ranji-findings-panel">
               <div className="ranji-panel-title-row">
                 <div>
-                  <p className="ranji-eyebrow">02 / Tinjau hasil simulasi</p>
+                  <p className="ranji-eyebrow">02 / Temuan dari cerita</p>
                   <h2>Temuan dari cerita</h2>
                 </div>
-                <span className="ranji-ai-badge">Data simulasi</span>
+                <span className="ranji-ai-badge">
+                  {hasLiveResults
+                    ? storyMatchesDraft ? 'Hasil AI · tinjau' : 'Draft cerita sebelumnya'
+                    : loading
+                      ? 'Memproses'
+                      : hasAttemptedExtraction
+                        ? 'Belum ada hasil'
+                        : 'Data demo'}
+                </span>
               </div>
               <p className="ranji-section-description">
-                Periksa detail bersama keluarga. Hasil ini belum terverifikasi.
+                Periksa detail bersama keluarga. Hasil AI merupakan draf dan belum terverifikasi.
               </p>
               <div className="ranji-stats">
                 <div>
@@ -173,7 +606,7 @@ function RanjiPage() {
                   <span>Anggota keluarga</span>
                 </div>
                 <div>
-                  <strong>{sampleAssets.length}</strong>
+                  <strong>{assets.length}</strong>
                   <span>Aset disebut</span>
                 </div>
               </div>
@@ -181,11 +614,154 @@ function RanjiPage() {
                 {members.map((member) => (
                   <li key={member.id}>
                     <span>{member.name}</span>
-                    <span>{member.relation} · {member.id}</span>
+                    <span>{member.relation}</span>
                   </li>
                 ))}
               </ul>
-              <p className="ranji-lineage">Suku: Chaniago · Garis keturunan: ibu</p>
+              {!members.length && hasLiveResults && (
+                <p className="ranji-empty-result">AI tidak menemukan anggota keluarga dari cerita ini.</p>
+              )}
+              {summary && (
+                <div className="ranji-result-block">
+                  <h3>Ringkasan cerita</h3>
+                  <p>{summary}</p>
+                </div>
+              )}
+              {relationships.length > 0 && (
+                <div className="ranji-result-block">
+                  <h3>Hubungan keluarga</h3>
+                  <ul className="ranji-result-list">
+                    {relationships.map((relationship, index) => (
+                      <li key={`${relationship.person_1}-${relationship.person_2}-${index}`}>
+                        <strong>{relationship.person_1}</strong>
+                        <span>{relationship.relationship}</span>
+                        <strong>{relationship.person_2}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {!hasAttemptedExtraction && (
+                <p className="ranji-lineage">Contoh tampilan saja. Tekan “Susun Ranji” untuk meminta hasil dari backend.</p>
+              )}
+              {hasAttemptedExtraction && !hasLiveResults && !loading && (
+                <p className="ranji-empty-result">Hasil AI belum tersedia. Periksa notifikasi, lalu kirim ulang cerita jika diperlukan.</p>
+              )}
+              {hasLiveResults && draftStatus === 'menunggu_review' && (
+                <div className="ranji-review-actions">
+                  <p>
+                    {storyMatchesDraft
+                      ? 'Pilih apakah setiap anggota merupakan Person yang sudah ada atau perlu dicatat sebagai Person baru. Data yang belum lengkap akan dijelaskan oleh backend.'
+                      : 'Cerita telah diubah sejak hasil ini dibuat. Jalankan Susun Ranji kembali untuk menyetujui hasil terbaru.'}
+                  </p>
+                  <div>
+                    {!showMapping
+                      ? (
+                        <button
+                          className="ranji-action-button ranji-primary-button"
+                          disabled={actionLoading || loading || mappingLoading || !storyMatchesDraft}
+                          onClick={beginApproval}
+                          type="button"
+                        >
+                          {mappingLoading
+                            ? <LoaderCircle aria-hidden="true" className="ranji-spinner" size={14} />
+                            : <Check aria-hidden="true" size={14} />}
+                          Pemetaan &amp; setujui
+                        </button>
+                      )
+                      : (
+                        <button
+                          className="ranji-action-button ranji-outline-button"
+                          disabled={actionLoading}
+                          onClick={() => setShowMapping(false)}
+                          type="button"
+                        >
+                          Batal pemetaan
+                        </button>
+                      )}
+                    <button
+                      className="ranji-action-button ranji-outline-button"
+                      disabled={actionLoading || loading || mappingLoading}
+                      onClick={() => updateDraftStatus('reject')}
+                      type="button"
+                    >
+                      Tolak hasil
+                    </button>
+                  </div>
+                </div>
+              )}
+              {showMapping && draftStatus === 'menunggu_review' && storyMatchesDraft && (
+                <div className="ranji-mapping-panel">
+                  <h3>Pemetaan anggota untuk persetujuan</h3>
+                  <p>Pilih Person yang sudah ada atau tandai sebagai Person baru. Jenis kelamin tidak akan ditebak.</p>
+                  {members.filter((item) => item.sourceName).map((member) => {
+                    const sourceName = member.sourceName
+                    const match = personMatches.find((entry) => entry.nama_ekstraksi === sourceName)
+                    const decision = mappingDecisions[sourceName] || {}
+                    return (
+                      <div className="ranji-mapping-row" key={sourceName}>
+                        <strong>{member.name}</strong>
+                        <label className="ranji-mapping-field">
+                          <span>Keputusan pemetaan</span>
+                          <select
+                            aria-label={`Keputusan pemetaan untuk ${member.name}`}
+                            className="ranji-map-select"
+                            onChange={(event) => setMappingDecisions((current) => ({
+                              ...current,
+                              [sourceName]: { ...current[sourceName], choice: event.target.value },
+                            }))}
+                            value={decision.choice || ''}
+                          >
+                            <option value="">Pilih keputusan</option>
+                            <option value="buat_baru">Catat sebagai Person baru</option>
+                            {(match?.kandidat || []).map((candidate) => (
+                              <option key={candidate.id} value={`existing:${candidate.id}`}>
+                                Gunakan {candidate.nama} · {candidate.jenis_kelamin} · ID {candidate.id}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {decision.choice === 'buat_baru' && (
+                          member.gender
+                            ? <p className="ranji-mapping-gender">Jenis kelamin dari hasil ekstraksi: {member.gender}</p>
+                            : (
+                              <label className="ranji-mapping-field">
+                                <span>Jenis kelamin perlu dikonfirmasi</span>
+                                <select
+                                  aria-label={`Jenis kelamin ${member.name}`}
+                                  className="ranji-map-select"
+                                  onChange={(event) => setMappingDecisions((current) => ({
+                                    ...current,
+                                    [sourceName]: { ...current[sourceName], gender: event.target.value },
+                                  }))}
+                                  value={decision.gender || ''}
+                                >
+                                  <option value="">Pilih berdasarkan konfirmasi keluarga</option>
+                                  <option value="Perempuan">Perempuan</option>
+                                  <option value="Laki-laki">Laki-laki</option>
+                                </select>
+                              </label>
+                            )
+                        )}
+                      </div>
+                    )
+                  })}
+                  <button
+                    className="ranji-action-button ranji-primary-button"
+                    disabled={actionLoading}
+                    onClick={submitApproval}
+                    type="button"
+                  >
+                    {actionLoading
+                      ? <LoaderCircle aria-hidden="true" className="ranji-spinner" size={14} />
+                      : <Check aria-hidden="true" size={14} />}
+                    Simpan pemetaan &amp; setujui
+                  </button>
+                </div>
+              )}
+              {hasLiveResults && draftStatus && draftStatus !== 'menunggu_review' && (
+                <p className="ranji-lineage">Status draft: {draftStatus}</p>
+              )}
             </article>
           </div>
 
@@ -195,57 +771,82 @@ function RanjiPage() {
                 <span className="ranji-tree-icon"><GitBranch aria-hidden="true" size={13} /></span>
                 <div>
                   <h2>Pohon Ranji</h2>
-                  <p>3 generasi · garis ibu</p>
+                  <p>{ranjiTree === null
+                    ? 'Data pohon keluarga dari backend'
+                    : `${displayedTreeCount} anggota · ${treeHasLocalChanges ? 'perubahan lokal belum tersimpan' : 'tersimpan di backend'}`}</p>
                 </div>
                 <span className="ranji-matrilineal">Matrilineal</span>
               </div>
 
-              <div aria-label="Pohon ranji contoh" className="ranji-tree-canvas">
+              <div aria-busy={treeLoading} aria-label="Pohon Ranji dari backend" className="ranji-tree-canvas">
                 <div className="ranji-tree-toolbar">
-                  <span>Garis ibu · Kaum Chaniago</span>
-                  <div aria-label="Kontrol perbesaran pohon" className="ranji-zoom-controls">
-                    <button aria-label="Perkecil pohon" disabled={zoom <= 70} onClick={() => setZoom((value) => Math.max(70, value - 15))} type="button">
-                      <Minus aria-hidden="true" size={9} />
+                  <span>Data pohon Ranji dari backend</span>
+                  <div className="ranji-tree-tools">
+                    <button
+                      aria-label="Muat ulang pohon Ranji"
+                      className="ranji-tree-reload"
+                      disabled={treeLoading}
+                      onClick={() => {
+                        if (
+                          !treeHasLocalChanges
+                          || window.confirm('Muat ulang data backend dan buang perubahan anggota lokal yang belum tersimpan?')
+                        ) refreshRanjiTree(true)
+                      }}
+                      type="button"
+                    >
+                      <RefreshCw aria-hidden="true" className={treeLoading ? 'ranji-spinner' : ''} size={13} />
+                      Muat ulang
                     </button>
-                    <span>{zoom}%</span>
-                    <button aria-label="Perbesar pohon" disabled={zoom >= 130} onClick={() => setZoom((value) => Math.min(130, value + 15))} type="button">
-                      <Plus aria-hidden="true" size={9} />
-                    </button>
-                  </div>
-                </div>
-                <div className="ranji-tree-stage">
-                  <div className="ranji-tree-fit">
-                    <div className="ranji-tree-diagram" style={{ transform: `scale(${zoom / 100})` }}>
-                      <svg aria-hidden="true" className="ranji-tree-connectors" preserveAspectRatio="none" viewBox="0 0 400 190">
-                        <path d="M200 45v22M132 67h136M132 67v19M268 67v19M132 111v25" />
-                      </svg>
-                      {members[0] && <PersonCard className="ranji-node-grandmother" member={members[0]} onSelect={setDialog} />}
-                      {members[1] && <PersonCard className="ranji-node-mother" member={members[1]} onSelect={setDialog} />}
-                      {members[2] && <PersonCard className="ranji-node-mamak" member={members[2]} onSelect={setDialog} />}
-                      {members[3] && <PersonCard className="ranji-node-nisa" member={members[3]} onSelect={setDialog} />}
+                    <div aria-label="Kontrol perbesaran pohon" className="ranji-zoom-controls">
+                      <button aria-label="Perkecil pohon" disabled={zoom <= 70} onClick={() => setZoom((value) => Math.max(70, value - 15))} type="button">
+                        <Minus aria-hidden="true" size={9} />
+                      </button>
+                      <span>{zoom}%</span>
+                      <button aria-label="Perbesar pohon" disabled={zoom >= 130} onClick={() => setZoom((value) => Math.min(130, value + 15))} type="button">
+                        <Plus aria-hidden="true" size={9} />
+                      </button>
                     </div>
                   </div>
                 </div>
-              </div>
-              <p className="ranji-tree-hint">Klik anggota untuk meninjau detail pohon keluarga.</p>
-
-              {members.length > 4 && (
-                <div className="ranji-extra-members">
-                  {members.slice(4).map((member) => <PersonCard key={member.id} member={member} onSelect={setDialog} />)}
+                {treeError && (
+                  <p aria-live="assertive" className="ranji-tree-error">
+                    <AlertCircle aria-hidden="true" size={15} />
+                    <span>Gagal memuat pohon Ranji dari backend: {treeError}</span>
+                  </p>
+                )}
+                <div className="ranji-tree-stage">
+                  {treeLoading && ranjiTree === null
+                    ? <p className="ranji-tree-state"><LoaderCircle aria-hidden="true" className="ranji-spinner" size={16} /> Memuat data pohon Ranji...</p>
+                    : ranjiTree === null
+                      ? <p className="ranji-tree-state">Data pohon belum tersedia. Muat ulang untuk mencoba kembali.</p>
+                      : ranjiTree.length
+                        ? (
+                          <div className="ranji-tree-fit">
+                            <div className="ranji-tree-diagram" style={{ transform: `scale(${zoom / 100})` }}>
+                              <RanjiTreeBranch members={ranjiTree} onSelect={setDialog} />
+                            </div>
+                          </div>
+                        )
+                        : <p className="ranji-tree-state">Belum ada anggota pada pohon Ranji tersimpan.</p>}
                 </div>
-              )}
+              </div>
+              <p className="ranji-tree-hint">
+                {displayedTreeCount
+                  ? 'Klik anggota untuk meninjau detail pohon keluarga.'
+                  : 'Pohon belum memiliki anggota untuk ditampilkan.'}
+              </p>
 
               <div className="ranji-tree-edit-actions">
                 <button className="ranji-action-button ranji-outline-button" onClick={() => setDialog({})} type="button">
                   <Plus aria-hidden="true" size={9} /> Tambah Anggota
                 </button>
-                <button className="ranji-action-button ranji-outline-button" onClick={() => setDialog(members[0])} type="button">
+                <button className="ranji-action-button ranji-outline-button" disabled={!ranjiTree?.length} onClick={() => setDialog(ranjiTree?.[0])} type="button">
                   Edit Ranji
                 </button>
               </div>
               <div className="ranji-tree-save-actions">
                 <button className="ranji-action-button ranji-primary-button" onClick={saveDraft} type="button">
-                  <Save aria-hidden="true" size={9} /> {saved ? 'Ranji Tersimpan' : 'Simpan Ranji'}
+                  <Save aria-hidden="true" size={9} /> {saved ? 'Draf Lokal Tersimpan' : 'Simpan Ranji'}
                 </button>
                 <button className="ranji-action-button ranji-outline-button" onClick={printRanji} type="button">
                   <Download aria-hidden="true" size={9} /> Ekspor Ranji
@@ -257,13 +858,19 @@ function RanjiPage() {
               <p className="ranji-eyebrow">03 / Lanjut ke Harato</p>
               <h2>Aset yang Terdeteksi dari Cerita</h2>
               <div className="ranji-asset-list">
-                {sampleAssets.map((asset) => (
+                {assets.map((asset) => (
                   <Link aria-label={`Lihat ${asset.name} di Harato Saya`} className="ranji-asset-row" key={asset.id} to="/harato">
                     <span>{asset.name}</span>
-                    <span>{asset.id}</span>
+                    <span>{asset.type || asset.id}</span>
                   </Link>
                 ))}
               </div>
+              {!assets.length && hasLiveResults && (
+                <p className="ranji-empty-result">Tidak ada aset yang disebutkan dalam hasil ekstraksi.</p>
+              )}
+              {!hasAttemptedExtraction && (
+                <p className="ranji-assets-hint">Daftar ini hanya contoh dan bukan hasil pemrosesan AI.</p>
+              )}
               <p className="ranji-assets-hint">Asal, klasifikasi, dan relasi perlu ditinjau bersama keluarga.</p>
               <Link className="ranji-action-button ranji-primary-button ranji-assets-link" to="/harato">
                 Cek Harato <ArrowRight aria-hidden="true" size={10} />
@@ -273,7 +880,8 @@ function RanjiPage() {
         </div>
 
         {notice && (
-          <p aria-live="polite" className="ranji-notice">
+          <p aria-live={noticeType === 'error' ? 'assertive' : 'polite'} className={`ranji-notice${noticeType === 'error' ? ' ranji-notice-error' : ''}`}>
+            {noticeType === 'error' && <AlertCircle aria-hidden="true" size={16} />}
             {saved && <strong>Ranji tersimpan · </strong>}
             {notice}
           </p>
@@ -315,6 +923,7 @@ function RanjiPage() {
       )}
       {dialog && <MemberDialog member={dialog.id ? dialog : null} onClose={() => setDialog(null)} onSave={saveMember} />}
     </main>
+    </TranslatedUi>
   )
 }
 

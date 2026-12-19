@@ -3,8 +3,10 @@ import { ChevronDown, Menu, X } from 'lucide-react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import BrandLogo from './BrandLogo'
 import { navigation } from '../../data/homeContent'
+import { TranslatedUi, useLanguage } from '../../i18n/LanguageContext'
 
 function Navbar() {
+  const { language, setLanguage, translate } = useLanguage()
   const { pathname } = useLocation()
   const isHome = pathname === '/'
   const isRanji = pathname === '/ranji'
@@ -13,10 +15,10 @@ function Navbar() {
   const isKamus = pathname === '/kamus'
   const isArsip = pathname === '/arsip'
   const isCompact = isHome || isRanji || isHarato || isMusyawarah || isKamus || isArsip
-  const [language, setLanguage] = useState('ID')
   const [menuOpen, setMenuOpen] = useState(false)
 
   return (
+    <TranslatedUi>
     <header className={`site-header${isCompact ? ' home-site-header' : ''}${isKamus ? ' kamus-site-header' : ''}`}>
       <div className={`site-header-inner${isCompact ? ' home-site-header-inner' : ''}`}>
         <Link aria-label="Pusako.AI, Beranda" className={`brand-lockup${isCompact ? ' home-brand-lockup' : ''}`} to="/">
@@ -38,28 +40,32 @@ function Navbar() {
         </nav>
 
         <div className={`flex items-center gap-4${isCompact ? ' home-header-actions' : ''}`}>
-          <button
-            aria-label={`Bahasa: ${language === 'ID' ? 'Indonesia' : 'Minang'}. Klik untuk mengganti`}
-            className={`language-switch${isCompact ? ' home-language-switch' : ''}`}
-            onClick={() => setLanguage((current) => (current === 'ID' ? 'MI' : 'ID'))}
-            type="button"
-          >
+          <label className={`language-switch${isCompact ? ' home-language-switch' : ''}`}>
             {isCompact ? (
               <>
                 <span className="home-language-label">
-                  {language === 'ID' ? 'Bahasa Indonesia' : 'Bahaso Minang'}
+                  {language === 'id' ? translate('Bahasa Indonesia') : translate('Bahasa Minangkabau')}
                 </span>
-                <span aria-hidden="true" className="home-language-short">{language}</span>
+                <span aria-hidden="true" className="home-language-short">{language.toUpperCase()}</span>
                 <ChevronDown aria-hidden="true" size={14} />
               </>
             ) : (
               <>
-                <span className={language === 'ID' ? 'language-active' : ''}>ID</span>
+                <span className={language === 'id' ? 'language-active' : ''}>ID</span>
                 <span className="language-divider">/</span>
-                <span className={language === 'MI' ? 'language-active' : ''}>MI</span>
+                <span className={language === 'mi' ? 'language-active' : ''}>MI</span>
               </>
             )}
-          </button>
+            <select
+              aria-label={translate('Pilih bahasa')}
+              className="language-select"
+              onChange={(event) => setLanguage(event.target.value)}
+              value={language}
+            >
+              <option value="id">Bahasa Indonesia</option>
+              <option value="mi">Bahasa Minangkabau</option>
+            </select>
+          </label>
           {!isCompact && (
             <Link className="button button-small button-outline hidden sm:inline-flex" to="/ranji">
               Mulai Susun Ranji
@@ -109,6 +115,7 @@ function Navbar() {
         </nav>
       )}
     </header>
+    </TranslatedUi>
   )
 }
 

@@ -1,128 +1,178 @@
-import { useMemo, useState } from 'react'
-import { ArrowRight, ArrowUpRight, Search, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { AlertCircle, ArrowRight, ArrowUpRight, BookOpenText, LoaderCircle, RefreshCw, Search, X } from 'lucide-react'
+import { apiRequest } from '../services/apiClient'
+import { TranslatedUi } from '../i18n/LanguageContext'
 
-const terms = [
-  {
-    name: 'Ganggam Bauntuak',
-    category: 'Pusaka',
-    minang: 'Hak mamakai harato kaum nan alah dibagi untuak digarap.',
-    indonesia: 'Hak mengusahakan bagian pusaka kaum tanpa memindahkan kepemilikannya.',
-    example: '“Sawah ko diganggam bauntuak dek keluarga kami.”',
-    source: 'A.A. Navis [3]',
-    referenceIds: ['[3]'],
-    explanation: 'Istilah ini merujuk pada hak mengusahakan bagian pusaka kaum. Penerapan dan batas haknya dapat berbeda menurut nagari.',
-  },
-  {
-    name: 'Kemenakan',
-    category: 'Kekerabatan',
-    minang: 'Anak dari saudaro padusi dalam hubungan jo mamak.',
-    indonesia: 'Anak dari saudara perempuan seseorang; dalam adat matrilineal, hubungan ini terkait dengan mamak.',
-    example: '“Kemenakan datang menemui mamak di rumah gadang.”',
-    source: 'A.A. Navis [3]',
-    referenceIds: ['[3]'],
-    explanation: 'Kemenakan adalah anak dari saudara perempuan seseorang. Hubungan dan peran dalam kaum perlu dipahami menurut konteks setempat.',
-  },
-  {
-    name: 'Mamak',
-    category: 'Kekerabatan',
-    minang: 'Saudaro laki-laki dari mandeh.',
-    indonesia: 'Saudara laki-laki ibu; dalam adat, perannya dapat berkaitan dengan tanggung jawab terhadap kemenakan dan kaum.',
-    example: '“Mamak mengajak kemenakan membicarakan riwayat pusaka.”',
-    source: 'A.A. Navis [3]',
-    referenceIds: ['[3]'],
-    explanation: 'Mamak adalah saudara laki-laki ibu. Peran dan tanggung jawab adatnya tidak selalu sama di setiap nagari.',
-  },
-  {
-    name: 'Pagang Gadai',
-    category: 'Pusaka',
-    minang: 'Harato nan dipagang dek pihak lain salamo gadai.',
-    indonesia: 'Penguasaan sementara atas harta berdasarkan kesepakatan gadai; riwayat dan ketentuan perlu ditanyakan kepada pemangku adat.',
-    example: '“Riwayat pagang gadai itu dibicarakan dalam kaum.”',
-    source: 'Khairuddin dkk. [1]',
-    referenceIds: ['[1]'],
-    explanation: 'Pagang gadai berkaitan dengan penguasaan sementara berdasarkan kesepakatan. Jangan gunakan ringkasan ini sebagai dasar keputusan atau transaksi.',
-  },
-  {
-    name: 'Pusako Rendah',
-    category: 'Pusaka',
-    minang: 'Harato hasil pancarian nan asalnyo dapek ditelusuri.',
-    indonesia: 'Harta perolehan yang asal-usul dan pewarisannya perlu ditelusuri dalam keluarga.',
-    example: '“Asal pusako randah ko dicatat dari cerita keluarga.”',
-    source: 'Halimatussa’diyah dkk. [2]',
-    referenceIds: ['[2]'],
-    explanation: 'Istilah ini digunakan untuk membahas harta hasil pencarian. Penetapan status dan pewarisan harus dilihat bersama bukti dan konteks nagari.',
-  },
-  {
-    name: 'Pusako Tinggi',
-    category: 'Pusaka',
-    minang: 'Harato pusako kaum nan turun-tamurun dari garis mandeh.',
-    indonesia: 'Harta pusaka kaum yang diwariskan antargenerasi melalui garis keturunan ibu.',
-    example: '“Sawah kaum ko pusako tinggi nan dipaliharo basamo.”',
-    source: 'Rujukan klasifikasi [1]',
-    referenceIds: ['[1]'],
-    explanation: 'Pusako tinggi merujuk pada pusaka kaum yang diwariskan melalui garis ibu. Contoh atau penetapan status perlu diperiksa menurut adat setempat.',
-  },
-  {
-    name: 'Sako',
-    category: 'Gelar adat',
-    minang: 'Gala adat nan diwariskan dalam kaum.',
-    indonesia: 'Warisan gelar adat, bukan benda atau tanah.',
-    example: '“Sako diwariskan dalam kaum menurut adat nan berlaku.”',
-    source: 'A.A. Navis [3]',
-    referenceIds: ['[3]'],
-    explanation: 'Sako adalah warisan gelar adat. Tata cara dan tanggung jawab yang menyertainya mengikuti ketentuan kaum dan nagari.',
-  },
-]
-
-const references = [
-  { id: '[1]', title: 'Pusako tinggi dan gadai', source: 'Khairuddin dkk. · El-Usrah: Jurnal Hukum Keluarga · hlm. 564' },
-  { id: '[2]', title: 'Asal-usul pusako randah', source: "Halimatussa'diyah dkk. · HTS Teologiese Studies · 80(1), 2024" },
-  { id: '[3]', title: 'Alam Terkembang Jadi Guru', source: 'A.A. Navis · Adat dan Kebudayaan Minangkabau · 1984' },
-]
-
-const categories = ['Semua', 'Pusaka', 'Kekerabatan', 'Gelar']
-
-function KamusPage() {
-  const [category, setCategory] = useState('Semua')
-  const [query, setQuery] = useState('')
-  const [selectedName, setSelectedName] = useState('Pusako Tinggi')
-  const [dialog, setDialog] = useState('')
-
-  const visibleTerms = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase('id')
-    return terms.filter((term) => {
-      const matchesCategory = category === 'Semua'
-        || (category === 'Gelar' ? term.category === 'Gelar adat' : term.category === category)
-      const matchesQuery = !normalizedQuery
-        || `${term.name} ${term.category} ${term.minang} ${term.indonesia}`.toLocaleLowerCase('id').includes(normalizedQuery)
-      return matchesCategory && matchesQuery
-    })
-  }, [category, query])
-  const selected = terms.find((term) => term.name === selectedName) ?? terms[0]
-
-  function setCategoryAndTerm(nextCategory) {
-    setCategory(nextCategory)
-    if (nextCategory === 'Pusaka') setSelectedName('Pusako Tinggi')
-    if (nextCategory === 'Kekerabatan') setSelectedName('Kemenakan')
-    if (nextCategory === 'Gelar') setSelectedName('Sako')
+function mapTerm(term) {
+  if (
+    !term
+    || !Number.isInteger(term.id)
+    || typeof term.name !== 'string'
+    || !term.name.trim()
+    || typeof term.category !== 'string'
+    || typeof term.minang_definition !== 'string'
+    || typeof term.indonesia_definition !== 'string'
+  ) {
+    throw new Error('Backend mengembalikan data istilah adat yang tidak valid.')
   }
 
-  function updateQuery(nextQuery) {
-    setQuery(nextQuery)
-    const normalizedQuery = nextQuery.trim().toLocaleLowerCase('id')
-    const matchingTerms = terms.filter((term) => {
-      const matchesCategory = category === 'Semua'
-        || (category === 'Gelar' ? term.category === 'Gelar adat' : term.category === category)
-      const matchesQuery = !normalizedQuery
-        || `${term.name} ${term.category} ${term.minang} ${term.indonesia}`.toLocaleLowerCase('id').includes(normalizedQuery)
-      return matchesCategory && matchesQuery
-    })
-    if (matchingTerms.length && !matchingTerms.some((term) => term.name === selectedName)) {
-      setSelectedName(matchingTerms[0].name)
+  const literatureReferences = term.literature_references ?? []
+  if (!Array.isArray(literatureReferences)) {
+    throw new Error(`Daftar rujukan untuk istilah “${term.name}” tidak valid.`)
+  }
+
+  return {
+    id: term.id,
+    name: term.name,
+    category: term.category,
+    minangDefinition: term.minang_definition,
+    indonesiaDefinition: term.indonesia_definition,
+    example: term.example ?? '',
+    explanation: term.explanation ?? '',
+    literatureReferences: literatureReferences.map(mapReference),
+  }
+}
+
+function mapReference(reference) {
+  if (
+    !reference
+    || !Number.isInteger(reference.id)
+    || typeof reference.reference_code !== 'string'
+    || typeof reference.title !== 'string'
+  ) {
+    throw new Error('Backend mengembalikan data rujukan yang tidak valid.')
+  }
+
+  return {
+    id: reference.id,
+    referenceCode: reference.reference_code,
+    title: reference.title,
+    sourceDetail: reference.source_detail ?? '',
+  }
+}
+
+function KamusPage() {
+  const [terms, setTerms] = useState([])
+  const [categories, setCategories] = useState([])
+  const [selectedId, setSelectedId] = useState(null)
+  const [selectedTerm, setSelectedTerm] = useState(null)
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('')
+  const [listLoading, setListLoading] = useState(true)
+  const [listError, setListError] = useState('')
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  const [references, setReferences] = useState([])
+  const [referencesLoading, setReferencesLoading] = useState(false)
+  const [referencesError, setReferencesError] = useState('')
+  const [dialog, setDialog] = useState('')
+  const [listReloadToken, setListReloadToken] = useState(0)
+  const [detailReloadToken, setDetailReloadToken] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    const timer = window.setTimeout(async () => {
+      setListLoading(true)
+      setListError('')
+
+      try {
+        const params = new URLSearchParams()
+        if (query.trim()) params.set('search', query.trim())
+        if (category) params.set('category', category)
+        const queryString = params.toString()
+        const response = await apiRequest(`/kamus${queryString ? `?${queryString}` : ''}`)
+        if (!Array.isArray(response)) {
+          throw new Error('Backend tidak mengembalikan daftar istilah dalam format array.')
+        }
+
+        const loadedTerms = response.map(mapTerm)
+        if (!active) return
+
+        setTerms(loadedTerms)
+        if (!query.trim() && !category) {
+          setCategories([...new Set(loadedTerms.map((term) => term.category))].sort((a, b) => a.localeCompare(b, 'id')))
+        }
+        setSelectedId((currentId) => (
+          loadedTerms.some((term) => term.id === currentId)
+            ? currentId
+            : loadedTerms[0]?.id ?? null
+        ))
+      } catch (error) {
+        if (!active) return
+        setListError(error instanceof Error ? error.message : 'Daftar istilah gagal dimuat.')
+      } finally {
+        if (active) setListLoading(false)
+      }
+    }, query ? 250 : 0)
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [query, category, listReloadToken])
+
+  useEffect(() => {
+    if (selectedId == null) {
+      setSelectedTerm(null)
+      setDetailLoading(false)
+      setDetailError('')
+      return undefined
+    }
+
+    let active = true
+    setSelectedTerm(null)
+    setDetailLoading(true)
+    setDetailError('')
+
+    apiRequest(`/kamus/${selectedId}`)
+      .then((response) => {
+        if (!active) return
+        const detail = mapTerm(response)
+        if (detail.id !== selectedId) {
+          throw new Error('Backend mengembalikan detail istilah yang tidak sesuai.')
+        }
+        setSelectedTerm(detail)
+      })
+      .catch((error) => {
+        if (!active) return
+        setDetailError(error instanceof Error ? error.message : 'Detail istilah gagal dimuat.')
+      })
+      .finally(() => {
+        if (active) setDetailLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [selectedId, detailReloadToken])
+
+  async function loadReferences() {
+    setDialog('reference')
+    setReferences([])
+    setReferencesError('')
+    setReferencesLoading(true)
+
+    try {
+      const response = await apiRequest('/references')
+      if (!Array.isArray(response)) {
+        throw new Error('Backend tidak mengembalikan daftar rujukan dalam format array.')
+      }
+      setReferences(response.map(mapReference))
+    } catch (error) {
+      setReferencesError(error instanceof Error ? error.message : 'Daftar rujukan gagal dimuat.')
+    } finally {
+      setReferencesLoading(false)
     }
   }
 
+  const visibleReferences = selectedTerm
+    ? references.filter((reference) => selectedTerm.literatureReferences.some(
+      (termReference) => termReference.referenceCode === reference.referenceCode,
+    ))
+    : []
+
   return (
+    <TranslatedUi>
     <main className="kamus-page">
       <div className="kamus-container">
         <header className="kamus-intro">
@@ -133,70 +183,150 @@ function KamusPage() {
 
         <div className="kamus-layout">
           <section aria-label="Pencarian dan daftar istilah adat" className="kamus-list-panel">
+            <div className="kamus-list-heading">
+              <div>
+                <h2>Daftar istilah</h2>
+                <p>{terms.length} istilah dari backend</p>
+              </div>
+              <button
+                aria-label="Muat ulang daftar istilah"
+                className="kamus-reload-button"
+                disabled={listLoading}
+                onClick={() => setListReloadToken((current) => current + 1)}
+                type="button"
+              >
+                <RefreshCw aria-hidden="true" className={listLoading ? 'kamus-spinner' : ''} size={13} />
+                Muat ulang
+              </button>
+            </div>
+
             <label className="kamus-search">
               <span className="sr-only">Cari istilah adat</span>
-              <Search aria-hidden="true" size={9} />
-              <input onChange={(event) => updateQuery(event.target.value)} placeholder="Cari istilah adat..." value={query} />
+              <Search aria-hidden="true" size={14} />
+              <input
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Cari istilah atau definisi..."
+                value={query}
+              />
             </label>
+
             <div aria-label="Filter kategori istilah" className="kamus-categories">
+              <button aria-pressed={!category} onClick={() => setCategory('')} type="button">Semua</button>
               {categories.map((item) => (
-                <button aria-pressed={category === item} key={item} onClick={() => setCategoryAndTerm(item)} type="button">
+                <button
+                  aria-pressed={category === item}
+                  key={item}
+                  onClick={() => setCategory(item)}
+                  type="button"
+                >
                   {item}
                 </button>
               ))}
             </div>
-            <div aria-label="Daftar istilah" className="kamus-term-list">
-              {visibleTerms.map((term) => (
+
+            {listError && (
+              <p aria-live="assertive" className="kamus-error">
+                <AlertCircle aria-hidden="true" size={15} />
+                <span>Daftar istilah gagal dimuat: {listError}</span>
+                <button onClick={() => setListReloadToken((current) => current + 1)} type="button">Coba lagi</button>
+              </p>
+            )}
+
+            <div aria-busy={listLoading} aria-label="Daftar istilah" className="kamus-term-list">
+              {listLoading && terms.length === 0 && (
+                <p className="kamus-state">
+                  <LoaderCircle aria-hidden="true" className="kamus-spinner" size={16} />
+                  Memuat istilah adat...
+                </p>
+              )}
+              {!listLoading && !listError && terms.length === 0 && (
+                <p className="kamus-empty">
+                  {query.trim() || category
+                    ? 'Tidak ada istilah dari backend yang cocok dengan pencarian atau kategori ini.'
+                    : 'Belum ada istilah adat pada backend.'}
+                </p>
+              )}
+              {terms.map((term) => (
                 <button
-                  aria-pressed={selected.name === term.name}
-                  className={`kamus-term${selected.name === term.name ? ' kamus-term-active' : ''}`}
-                  key={term.name}
-                  onClick={() => setSelectedName(term.name)}
+                  aria-pressed={selectedId === term.id}
+                  className={`kamus-term${selectedId === term.id ? ' kamus-term-active' : ''}`}
+                  key={term.id}
+                  onClick={() => setSelectedId(term.id)}
                   type="button"
                 >
                   <span>
                     <span className="kamus-term-name">{term.name}</span>
                     <span className="kamus-term-category">{term.category}</span>
                   </span>
-                  {selected.name === term.name
+                  {selectedId === term.id
                     ? <span aria-hidden="true" className="kamus-term-current" />
-                    : <ArrowRight aria-hidden="true" size={9} />}
+                    : <ArrowRight aria-hidden="true" size={14} />}
                 </button>
               ))}
-              {!visibleTerms.length && (
-                <p className="kamus-empty">Tidak ada istilah yang cocok. Coba kata atau kategori lain.</p>
-              )}
             </div>
           </section>
 
           <article aria-live="polite" className="kamus-detail">
-            <div className="kamus-detail-heading">
-              <p>{selected.category} / {String(terms.indexOf(selected) + 1).padStart(2, '0')}</p>
-              <h2>{selected.name}</h2>
-            </div>
-            <dl className="kamus-translations">
-              <div>
-                <dt>Bahasa Minang</dt>
-                <dd>{selected.minang}</dd>
-              </div>
-              <div>
-                <dt>Bahasa Indonesia</dt>
-                <dd>{selected.indonesia}</dd>
-              </div>
-              <div className="kamus-example">
-                <dt>Contoh penggunaan</dt>
-                <dd>{selected.example}</dd>
-              </div>
-            </dl>
-            <div className="kamus-references">
-              <p>Referensi sumber</p>
-              <button className="kamus-reference-button" onClick={() => setDialog('reference')} type="button">
-                {selected.referenceIds[0]} Buka rujukan <ArrowUpRight aria-hidden="true" size={8} />
-              </button>
-            </div>
-            <button className="kamus-ai-button" onClick={() => setDialog('ai')} type="button">
-              Jelaskan dengan AI <ArrowRight aria-hidden="true" size={9} />
-            </button>
+            {detailLoading && (
+              <p className="kamus-state">
+                <LoaderCircle aria-hidden="true" className="kamus-spinner" size={16} />
+                Memuat detail istilah...
+              </p>
+            )}
+            {detailError && (
+              <p aria-live="assertive" className="kamus-error">
+                <AlertCircle aria-hidden="true" size={15} />
+                <span>Detail istilah gagal dimuat: {detailError}</span>
+                <button onClick={() => setDetailReloadToken((current) => current + 1)} type="button">Coba lagi</button>
+              </p>
+            )}
+            {!detailLoading && !detailError && !selectedTerm && (
+              <p className="kamus-state">
+                {listLoading ? 'Pilih istilah setelah daftar selesai dimuat.' : 'Pilih istilah dari daftar untuk melihat detailnya.'}
+              </p>
+            )}
+            {selectedTerm && !detailError && !detailLoading && (
+              <>
+                <div className="kamus-detail-heading">
+                  <p>{selectedTerm.category} / ID {selectedTerm.id}</p>
+                  <h2>{selectedTerm.name}</h2>
+                </div>
+                <dl className="kamus-translations">
+                  <div>
+                    <dt>Bahasa Minang</dt>
+                    <dd>{selectedTerm.minangDefinition}</dd>
+                  </div>
+                  <div>
+                    <dt>Bahasa Indonesia</dt>
+                    <dd>{selectedTerm.indonesiaDefinition}</dd>
+                  </div>
+                  {selectedTerm.example && (
+                    <div className="kamus-example">
+                      <dt>Contoh penggunaan</dt>
+                      <dd>{selectedTerm.example}</dd>
+                    </div>
+                  )}
+                  {selectedTerm.explanation && (
+                    <div className="kamus-explanation">
+                      <dt>Penjelasan tambahan</dt>
+                      <dd>{selectedTerm.explanation}</dd>
+                    </div>
+                  )}
+                </dl>
+                <div className="kamus-references">
+                  <p>Referensi sumber</p>
+                  {selectedTerm.literatureReferences.length
+                    ? (
+                      <button className="kamus-reference-button" onClick={loadReferences} type="button">
+                        <BookOpenText aria-hidden="true" size={14} />
+                        {selectedTerm.literatureReferences.length} rujukan
+                        <ArrowUpRight aria-hidden="true" size={13} />
+                      </button>
+                    )
+                    : <p className="kamus-reference-empty">Belum ada rujukan yang ditautkan pada istilah ini.</p>}
+                </div>
+              </>
+            )}
           </article>
         </div>
 
@@ -206,60 +336,65 @@ function KamusPage() {
         </aside>
       </div>
 
-      {dialog && (
-        <div className="modal-backdrop" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setDialog('')
-        }}>
+      {dialog === 'reference' && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setDialog('')
+          }}
+        >
           <section aria-labelledby="dictionary-dialog-title" aria-modal="true" className="modal-panel" role="dialog">
-            <div className="flex items-start justify-between gap-4">
+            <div className="kamus-dialog-heading">
               <div>
-                <p className="eyebrow">{dialog === 'ai' ? 'Demo / Kamus Adat' : 'Catatan sumber'}</p>
-                <h2 className="mt-2 font-display text-2xl font-semibold text-ink" id="dictionary-dialog-title">
-                  {dialog === 'ai' ? 'Tanya AI' : 'Rujukan adat'}
-                </h2>
+                <p className="eyebrow">Catatan sumber</p>
+                <h2 id="dictionary-dialog-title">Rujukan adat</h2>
               </div>
-              <button aria-label="Tutup" className="rounded-full border border-stone-300 p-2 text-stone-600" onClick={() => setDialog('')} type="button">
-                <X size={17} />
+              <button
+                aria-label="Tutup"
+                className="kamus-dialog-close"
+                onClick={() => setDialog('')}
+                type="button"
+              >
+                <X aria-hidden="true" size={17} />
               </button>
             </div>
-            {dialog === 'ai' ? (
-              <>
-                <div className="mt-4 border border-[#e6d9c9] bg-[#f9f3e9] p-3">
-                  <p className="eyebrow">Pertanyaan</p>
-                  <p className="mt-1 text-xs text-stone-700">Apa arti {selected.name}?</p>
-                </div>
-                <div className="mt-3 border border-[#e6d9c9] p-3">
-                  <p className="eyebrow">Jawaban contoh</p>
-                  <p className="mt-1 text-xs leading-6 text-stone-700">{selected.explanation}</p>
-                  <p className="mt-2 text-[10px] text-stone-500">Rujukan terkait: {selected.source}</p>
-                </div>
-                <p className="mt-3 text-[10px] leading-5 text-stone-500">
-                  Ini jawaban contoh dari prototype; tidak ada permintaan AI yang dikirim.
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="mt-3 text-xs leading-6 text-stone-600">
-                  Rujukan yang ditautkan pada entri <strong>{selected.name}</strong>:
-                </p>
-                <div className="mt-3 divide-y divide-[#e6d9c9]">
-                  {references.filter((reference) => selected.referenceIds.includes(reference.id)).map((reference) => (
-                    <article className="py-3" key={reference.id}>
-                      <p className="text-[10px] font-semibold text-maroon">{reference.id} · {reference.title}</p>
-                      <p className="mt-1 text-xs leading-5 text-stone-600">{reference.source}</p>
-                      <p className="mt-1 text-[10px] leading-5 text-stone-500">Telusuri sumber lengkap bersama pemangku adat.</p>
-                    </article>
-                  ))}
-                </div>
-              </>
+            <p className="kamus-reference-intro">
+              Rujukan yang ditautkan pada entri <strong>{selectedTerm?.name}</strong>:
+            </p>
+            {referencesLoading && (
+              <p className="kamus-state">
+                <LoaderCircle aria-hidden="true" className="kamus-spinner" size={16} />
+                Memuat daftar rujukan...
+              </p>
             )}
-            <div className="mt-5 flex justify-end">
+            {referencesError && (
+              <p aria-live="assertive" className="kamus-error">
+                <AlertCircle aria-hidden="true" size={15} />
+                <span>Daftar rujukan gagal dimuat: {referencesError}</span>
+                <button onClick={loadReferences} type="button">Coba lagi</button>
+              </p>
+            )}
+            {!referencesLoading && !referencesError && visibleReferences.length === 0 && (
+              <p className="kamus-empty">Tidak ada rujukan untuk istilah ini pada data backend.</p>
+            )}
+            {!referencesLoading && !referencesError && visibleReferences.length > 0 && (
+              <div className="kamus-reference-list">
+                {visibleReferences.map((reference) => (
+                  <article key={reference.id}>
+                    <p className="kamus-reference-title">{reference.referenceCode} · {reference.title}</p>
+                    {reference.sourceDetail && <p>{reference.sourceDetail}</p>}
+                  </article>
+                ))}
+              </div>
+            )}
+            <div className="kamus-dialog-actions">
               <button className="button button-outline" onClick={() => setDialog('')} type="button">Tutup</button>
             </div>
           </section>
         </div>
       )}
     </main>
+    </TranslatedUi>
   )
 }
 

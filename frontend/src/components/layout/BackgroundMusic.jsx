@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Music2 } from 'lucide-react'
+import { TranslatedUi } from '../../i18n/LanguageContext'
 
 function BackgroundMusic() {
   const audioRef = useRef(null)
@@ -48,6 +49,7 @@ function BackgroundMusic() {
   }
 
   return (
+    <TranslatedUi>
     <aside aria-label="Pemutar musik latar" className="background-music">
       <audio
         loop
@@ -77,6 +79,7 @@ function BackgroundMusic() {
         )}
       </button>
     </aside>
+    </TranslatedUi>
   )
 }
 

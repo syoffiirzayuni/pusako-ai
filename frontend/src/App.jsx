@@ -10,9 +10,11 @@ import HaratoPage from './pages/HaratoPage'
 import KamusPage from './pages/KamusPage'
 import MusyawarahPage from './pages/MusyawarahPage'
 import RanjiPage from './pages/RanjiPage'
+import { TranslatedUi } from './i18n/LanguageContext'
 
 function NotFound() {
   return (
+    <TranslatedUi>
     <main className="page-container flex min-h-[55vh] items-center py-16">
       <div>
         <p className="eyebrow">Pusako.AI</p>
@@ -23,6 +25,7 @@ function NotFound() {
         <a className="button button-primary mt-6" href="/">Kembali ke Beranda</a>
       </div>
     </main>
+    </TranslatedUi>
   )
 }
 

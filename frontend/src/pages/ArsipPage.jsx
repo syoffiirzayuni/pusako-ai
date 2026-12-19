@@ -1,78 +1,126 @@
-import { useState } from 'react'
-import { ArrowRight, BookOpenText, FileText, Printer, Trash2, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { AlertCircle, ArrowRight, BookOpenText, FileText, LoaderCircle, Printer, RefreshCw, Search, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import BrandLogo from '../components/layout/BrandLogo'
+import { apiRequest } from '../services/apiClient'
+import { TranslatedUi } from '../i18n/LanguageContext'
 
-const initialDocuments = [
-  {
-    id: 'ranji',
-    type: 'Ranji',
-    title: 'Ranji Kaum Chaniago',
-    subtitle: '4 anggota · P-01–P-04',
-    detail: 'Draf Ranji keluarga Kaum Chaniago, Nagari Koto Gadang. Hubungan belum terverifikasi.',
-    route: '/ranji',
-  },
-  {
-    id: 'A-01',
+function mapRanjiNode(node) {
+  if (
+    !node
+    || !Number.isInteger(node.id)
+    || typeof node.nama !== 'string'
+    || !node.nama.trim()
+  ) {
+    throw new Error('Backend mengembalikan anggota Ranji yang tidak valid.')
+  }
+
+  const children = node.anak ?? []
+  if (!Array.isArray(children)) {
+    throw new Error('Backend mengembalikan struktur pohon Ranji yang tidak valid.')
+  }
+
+  return { ...node, anak: children.map(mapRanjiNode) }
+}
+
+function countMembers(nodes) {
+  return nodes.reduce(
+    (total, node) => total + 1 + countMembers(node.anak),
+    0,
+  )
+}
+
+function flattenRanji(nodes, level = 0) {
+  return nodes.flatMap((node) => [
+    { id: node.id, nama: node.nama, jenis_kelamin: node.jenis_kelamin, level },
+    ...flattenRanji(node.anak, level + 1),
+  ])
+}
+
+function mapAssetRecord(asset) {
+  if (
+    !asset
+    || !Number.isInteger(asset.id)
+    || typeof asset.nama_aset !== 'string'
+    || !asset.nama_aset.trim()
+    || typeof asset.jenis_aset !== 'string'
+  ) {
+    throw new Error('Backend mengembalikan data aset yang tidak valid.')
+  }
+
+  return asset
+}
+
+function mapMeetingRecord(meeting) {
+  if (
+    !meeting
+    || !Number.isInteger(meeting.id)
+    || typeof meeting.judul !== 'string'
+    || !meeting.judul.trim()
+    || !['draft', 'berlangsung', 'selesai'].includes(meeting.status)
+  ) {
+    throw new Error('Backend mengembalikan data musyawarah yang tidak valid.')
+  }
+
+  return meeting
+}
+
+function getMeetingStatusLabel(status) {
+  return {
+    draft: 'Draf',
+    berlangsung: 'Berlangsung',
+    selesai: 'Selesai',
+  }[status] ?? status
+}
+
+function getAssetDocument(asset) {
+  return {
+    id: `asset-${asset.id}`,
+    sourceId: asset.id,
+    kind: 'asset',
     type: 'Harato',
-    title: 'Sawah Kaum di Banda Gadang',
-    subtitle: 'A-01 · Indikasi Pusako Tinggi',
-    detail: 'Asal dari Siti Rahmah · P-01. Klasifikasi adalah indikasi awal dari data demo.',
+    title: asset.nama_aset,
+    subtitle: [
+      `ID ${asset.id}`,
+      asset.jenis_aset,
+      asset.kategori,
+      asset.status,
+    ].filter(Boolean).join(' · '),
+    summary: asset.deskripsi ?? '',
     route: '/harato',
-  },
-  {
-    id: 'A-02',
-    type: 'Harato',
-    title: 'Rumah Gadang Kaum',
-    subtitle: 'A-02 · Perlu tanya Mamak',
-    detail: 'Catatan klasifikasi belum lengkap. Garis keluarga, cara perolehan, dan jumlah generasi perlu ditelusuri.',
-    route: '/harato',
-  },
-  {
-    id: 'A-03',
-    type: 'Harato',
-    title: 'Tanah Pusaka di Lurah',
-    subtitle: 'A-03 · Lihat catatan klasifikasi',
-    detail: 'Catatan awal menyebut pembelian dengan penghasilan keluarga. Informasi perlu dikonfirmasi.',
-    route: '/harato',
-  },
-  {
-    id: 'ref-A01',
-    type: 'Referensi',
-    title: 'Rujukan klasifikasi A-01',
-    subtitle: 'Sumber adat · Terkait Sawah Kaum',
-    detail: 'Rujukan pendukung untuk meninjau catatan klasifikasi Sawah Kaum di Banda Gadang.',
-    route: '/harato',
-  },
-  {
-    id: 'M-01',
+  }
+}
+
+function getMeetingDocument(meeting) {
+  return {
+    id: `meeting-${meeting.id}`,
+    sourceId: meeting.id,
+    kind: 'meeting',
     type: 'Musyawarah',
-    title: 'Pembahasan gadai sawah',
-    subtitle: 'M-01 · A-01 · Ringkasan simulasi',
-    detail: 'Catatan latihan diskusi. Ini bukan keputusan adat atau hasil musyawarah kaum.',
+    title: meeting.judul,
+    subtitle: `ID ${meeting.id} · ${getMeetingStatusLabel(meeting.status)}`,
+    summary: meeting.deskripsi ?? '',
     route: '/musyawarah',
-  },
-]
+  }
+}
 
-function ArchivePreview({ documents, removedSummary, compact = false }) {
+function ArchivePreview({ documents, compact = false }) {
   const sections = [
     { title: 'Ranji keluarga', items: documents.filter((document) => document.type === 'Ranji') },
-    { title: 'Harta dan klasifikasi', items: documents.filter((document) => document.type === 'Harato') },
-    ...(!removedSummary
-      ? [{ title: 'Ringkasan musyawarah', items: documents.filter((document) => document.type === 'Musyawarah') }]
-      : []),
-    { title: 'Referensi dan catatan', items: documents.filter((document) => document.type === 'Referensi') },
+    { title: 'Harta dan catatan Harato', items: documents.filter((document) => document.type === 'Harato') },
+    { title: 'Musyawarah', items: documents.filter((document) => document.type === 'Musyawarah') },
   ]
 
   return (
+    <TranslatedUi>
     <article className={`archive-sheet${compact ? ' archive-sheet-compact' : ''}`}>
       <header className="archive-sheet-header">
         <p className="archive-sheet-brand">
           <BrandLogo className="archive-sheet-logo" />
           <span>ARSIP KAUM</span>
         </p>
-        <h2>Kaum Chaniago</h2>
-        <p>Nagari Koto Gadang · 18 Desember 2026</p>
+        <h2>Arsip Kaum</h2>
+        <p>{documents.length} catatan · Data dari backend Pusako.AI</p>
       </header>
       <ol className="archive-sheet-outline">
         {sections.map((section, index) => (
@@ -80,73 +128,311 @@ function ArchivePreview({ documents, removedSummary, compact = false }) {
             <span className="archive-sheet-number">{String(index + 1).padStart(2, '0')}</span>
             <div>
               <p className="archive-sheet-section-title">{section.title}</p>
-              {!compact && (
-                <ul>
-                  {section.items.length ? section.items.map((document) => (
-                    <li key={document.id}>{document.title} <span>— {document.subtitle}</span></li>
-                  )) : <li>Belum ada catatan pada sesi ini.</li>}
-                </ul>
-              )}
+              {compact
+                ? <p className="archive-sheet-count">{section.items.length} catatan</p>
+                : (
+                  <ul>
+                    {section.items.length ? section.items.map((document) => (
+                      <li key={document.id}>{document.title} <span>— {document.subtitle}</span></li>
+                    )) : <li>Belum ada data pada bagian ini.</li>}
+                  </ul>
+                )}
             </div>
           </li>
         ))}
       </ol>
-      <footer className="archive-sheet-draft">DRAF · BUKAN KEPUTUSAN ADAT</footer>
+      <footer className="archive-sheet-draft">SALINAN DIGITAL · BUKAN PENGESAHAN ADAT</footer>
     </article>
+    </TranslatedUi>
   )
 }
 
+function getAssetDetailRows(asset) {
+  return [
+    ['Jenis aset', asset.jenis_aset],
+    ['Kategori', asset.kategori],
+    ['Lokasi', asset.lokasi],
+    ['Status', asset.status],
+    ['Deskripsi', asset.deskripsi],
+    ['Asal-usul', asset.asal_usul],
+    ['Pemilik ID', asset.pemilik_id],
+    ['Pengelola ID', asset.pengelola_id],
+    ['Sumber informasi', asset.sumber_informasi],
+    ['Dibuat', asset.created_at],
+  ]
+}
+
+function getMeetingDetailRows(meeting) {
+  return [
+    ['Status', getMeetingStatusLabel(meeting.status)],
+    ['Deskripsi', meeting.deskripsi],
+    ['Hasil musyawarah', meeting.hasil],
+  ]
+}
+
+function formatDetailValue(value) {
+  if (value == null || value === '') return 'Belum tersedia pada data backend.'
+  return String(value)
+}
+
 function ArsipPage() {
-  const [documents, setDocuments] = useState(initialDocuments)
-  const [selectedId, setSelectedId] = useState('ranji')
+  const [documents, setDocuments] = useState([])
+  const [search, setSearch] = useState('')
+  const [typeFilter, setTypeFilter] = useState('')
+  const [selectedId, setSelectedId] = useState(null)
+  const [selectedDetail, setSelectedDetail] = useState(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  const [sourceErrors, setSourceErrors] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [reloadToken, setReloadToken] = useState(0)
   const [dialog, setDialog] = useState('')
-  const [removedSummary, setRemovedSummary] = useState(false)
-  const [notice, setNotice] = useState('')
-  const selected = documents.find((document) => document.id === selectedId) ?? documents[0]
 
-  function showDocument(documentId) {
-    setSelectedId(documentId)
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setSourceErrors([])
+
+    async function loadArchive() {
+      const results = await Promise.allSettled([
+        apiRequest('/ranji/tree'),
+        apiRequest('/assets/'),
+        apiRequest('/musyawarah/'),
+      ])
+      if (!active) return
+
+      const loadedDocuments = []
+      const errors = []
+
+      const [ranjiResult, assetsResult, meetingsResult] = results
+      if (ranjiResult.status === 'fulfilled') {
+        try {
+          if (ranjiResult.value?.success !== true || !Array.isArray(ranjiResult.value.data)) {
+            throw new Error('Backend tidak mengembalikan pohon Ranji yang valid.')
+          }
+          const tree = ranjiResult.value.data.map(mapRanjiNode)
+          const memberCount = countMembers(tree)
+          if (memberCount) {
+            loadedDocuments.push({
+              id: 'ranji-tree',
+              kind: 'ranji',
+              type: 'Ranji',
+              title: 'Pohon Ranji',
+              subtitle: `${memberCount} anggota dari backend`,
+              summary: '',
+              route: '/ranji',
+              tree,
+            })
+          }
+        } catch (error) {
+          errors.push({
+            source: 'Ranji',
+            message: error instanceof Error ? error.message : 'Data Ranji tidak valid.',
+          })
+        }
+      } else {
+        errors.push({
+          source: 'Ranji',
+          message: ranjiResult.reason instanceof Error
+            ? ranjiResult.reason.message
+            : 'Pohon Ranji gagal dimuat.',
+        })
+      }
+
+      if (assetsResult.status === 'fulfilled') {
+        try {
+          if (!Array.isArray(assetsResult.value)) {
+            throw new Error('Backend tidak mengembalikan daftar aset dalam format array.')
+          }
+          loadedDocuments.push(...assetsResult.value.map(mapAssetRecord).map(getAssetDocument))
+        } catch (error) {
+          errors.push({
+            source: 'Harato',
+            message: error instanceof Error ? error.message : 'Data Harato tidak valid.',
+          })
+        }
+      } else {
+        errors.push({
+          source: 'Harato',
+          message: assetsResult.reason instanceof Error
+            ? assetsResult.reason.message
+            : 'Daftar aset gagal dimuat.',
+        })
+      }
+
+      if (meetingsResult.status === 'fulfilled') {
+        try {
+          if (!Array.isArray(meetingsResult.value)) {
+            throw new Error('Backend tidak mengembalikan daftar musyawarah dalam format array.')
+          }
+          loadedDocuments.push(...meetingsResult.value.map(mapMeetingRecord).map(getMeetingDocument))
+        } catch (error) {
+          errors.push({
+            source: 'Musyawarah',
+            message: error instanceof Error ? error.message : 'Data musyawarah tidak valid.',
+          })
+        }
+      } else {
+        errors.push({
+          source: 'Musyawarah',
+          message: meetingsResult.reason instanceof Error
+            ? meetingsResult.reason.message
+            : 'Daftar musyawarah gagal dimuat.',
+        })
+      }
+
+      if (!active) return
+      setDocuments(loadedDocuments)
+      setSourceErrors(errors)
+      setSelectedId((currentId) => (
+        loadedDocuments.some((document) => document.id === currentId)
+          ? currentId
+          : loadedDocuments[0]?.id ?? null
+      ))
+      setLoading(false)
+    }
+
+    loadArchive()
+    return () => {
+      active = false
+    }
+  }, [reloadToken])
+
+  const visibleDocuments = documents.filter((document) => {
+    const matchesType = !typeFilter || document.type === typeFilter
+    const searchText = `${document.type} ${document.title} ${document.subtitle} ${document.summary}`
+      .toLocaleLowerCase('id')
+    return matchesType && searchText.includes(search.trim().toLocaleLowerCase('id'))
+  })
+  const selectedDocument = documents.find((document) => document.id === selectedId) ?? null
+  const documentTypes = [...new Set(documents.map((document) => document.type))]
+
+  async function showDocument(document) {
+    setSelectedId(document.id)
+    setSelectedDetail(null)
+    setDetailError('')
     setDialog('detail')
+
+    if (document.kind === 'ranji') {
+      setSelectedDetail(document.tree)
+      setDetailLoading(false)
+      return
+    }
+
+    setDetailLoading(true)
+    try {
+      const path = document.kind === 'asset'
+        ? `/assets/${document.sourceId}`
+        : `/musyawarah/${document.sourceId}`
+      const response = await apiRequest(path)
+      const detail = document.kind === 'asset'
+        ? mapAssetRecord(response)
+        : mapMeetingRecord(response)
+      setSelectedDetail(detail)
+    } catch (error) {
+      setDetailError(error instanceof Error ? error.message : 'Detail arsip gagal dimuat.')
+    } finally {
+      setDetailLoading(false)
+    }
   }
 
-  function removeSummary() {
-    setDocuments((current) => current.filter((document) => document.id !== 'M-01'))
-    setRemovedSummary(true)
-    if (selectedId === 'M-01') setSelectedId('ranji')
-    setDialog('')
-    setNotice('Ringkasan M-01 dihapus dari arsip demo. Ranji dan catatan Harato tetap tersedia.')
+  async function reloadDetail() {
+    if (!selectedDocument) return
+    await showDocument(selectedDocument)
   }
+
+  function retrySources() {
+    setReloadToken((current) => current + 1)
+  }
+
+  const detailRows = selectedDocument?.kind === 'asset' && selectedDetail
+    ? getAssetDetailRows(selectedDetail)
+    : selectedDocument?.kind === 'meeting' && selectedDetail
+      ? getMeetingDetailRows(selectedDetail)
+      : []
 
   return (
+    <TranslatedUi>
     <main className="archive-page">
       <div className="archive-container">
         <header className="archive-intro no-print">
           <p className="archive-eyebrow">05 / Dokumentasi sesi</p>
           <h1>Arsip Kaum</h1>
-          <p className="archive-description">Satu arsip untuk ranji, catatan harato, rujukan, dan hasil musyawarah Kaum Chaniago.</p>
-          <div className="archive-tags" aria-label="Informasi arsip">
-            <span>Kaum Chaniago</span>
-            <span>Koto Gadang</span>
-            <span>Data demo</span>
-          </div>
-          <div className="archive-tags archive-status-tags" aria-label="Status arsip">
-            <span>Ranji · Draf contoh</span>
-            <span>Musyawarah · {removedSummary ? 'Ringkasan dihapus' : 'Belum diringkas'}</span>
+          <p className="archive-description">Kumpulan catatan Ranji, Harato, dan Musyawarah yang dimuat langsung dari backend.</p>
+          <div className="archive-tags" aria-label="Sumber arsip">
+            <span>{documents.length} catatan</span>
+            <span>Data FastAPI</span>
+            {documentTypes.map((type) => <span key={type}>{type}</span>)}
           </div>
         </header>
 
         <div className="archive-grid">
-          <section aria-label="Dokumen sesi" className="archive-documents no-print">
+          <section aria-label="Daftar arsip" className="archive-documents no-print">
             <header className="archive-section-heading">
               <div>
                 <h2>Dokumen sesi</h2>
-                <p>18 Des 2026 · Contoh dokumentasi</p>
+                <p>Data terkini dari Ranji, Harato, dan Musyawarah</p>
               </div>
-              <span className="archive-count">{documents.length} catatan</span>
+              <button
+                aria-label="Muat ulang daftar arsip"
+                className="archive-reload-button"
+                disabled={loading}
+                onClick={retrySources}
+                type="button"
+              >
+                <RefreshCw aria-hidden="true" className={loading ? 'archive-spinner' : ''} size={13} />
+                Muat ulang
+              </button>
             </header>
 
-            <div className="archive-document-list">
-              {documents.map((document) => (
+            <div className="archive-controls">
+              <label className="archive-search">
+                <span className="sr-only">Cari arsip</span>
+                <Search aria-hidden="true" size={14} />
+                <input
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Cari judul, kategori, atau status..."
+                  value={search}
+                />
+              </label>
+              <label className="archive-filter">
+                <span>Filter tipe</span>
+                <select onChange={(event) => setTypeFilter(event.target.value)} value={typeFilter}>
+                  <option value="">Semua tipe</option>
+                  {documentTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+                </select>
+              </label>
+            </div>
+
+            {sourceErrors.length > 0 && (
+              <div aria-live="assertive" className="archive-errors" role="alert">
+                <AlertCircle aria-hidden="true" size={15} />
+                <div>
+                  <strong>Sebagian sumber arsip gagal dimuat.</strong>
+                  <ul>
+                    {sourceErrors.map((error) => (
+                      <li key={error.source}>{error.source}: {error.message}</li>
+                    ))}
+                  </ul>
+                  <button onClick={retrySources} type="button">Coba muat ulang</button>
+                </div>
+              </div>
+            )}
+
+            <div aria-busy={loading} className="archive-document-list">
+              {loading && documents.length === 0 && (
+                <p className="archive-state">
+                  <LoaderCircle aria-hidden="true" className="archive-spinner" size={16} />
+                  Memuat arsip dari backend...
+                </p>
+              )}
+              {!loading && documents.length === 0 && sourceErrors.length === 0 && (
+                <p className="archive-empty">Belum ada data arsip dari sumber backend.</p>
+              )}
+              {!loading && documents.length > 0 && visibleDocuments.length === 0 && (
+                <p className="archive-empty">Tidak ada arsip yang cocok dengan pencarian atau filter ini.</p>
+              )}
+              {visibleDocuments.map((document) => (
                 <article className="archive-document" key={document.id}>
                   <div className="archive-document-copy">
                     <span className="archive-document-type">{document.type}</span>
@@ -156,48 +442,59 @@ function ArsipPage() {
                   <button
                     aria-label={`Lihat detail: ${document.title}`}
                     className="archive-detail-button"
-                    onClick={() => showDocument(document.id)}
+                    onClick={() => showDocument(document)}
                     type="button"
                   >
                     Lihat detail <ArrowRight aria-hidden="true" size={12} />
                   </button>
                 </article>
               ))}
-              {!documents.length && <p className="archive-empty">Belum ada dokumen pada sesi ini.</p>}
             </div>
-
-            {documents.some((document) => document.id === 'M-01') && (
-              <button className="archive-delete-button" onClick={() => setDialog('delete')} type="button">
-                <Trash2 aria-hidden="true" size={12} /> Hapus ringkasan M-01
-              </button>
-            )}
-            {notice && <p aria-live="polite" className="archive-notice">{notice}</p>}
           </section>
 
           <section aria-label="Pratinjau arsip" className="archive-preview-panel">
             <header className="archive-preview-heading">
               <div>
                 <h2>Pratinjau paket PDF</h2>
-                <p>A4 · Ringkasan satu sesi · Untuk ditinjau kaum</p>
+                <p>{documents.length} catatan · Disusun dari data backend</p>
               </div>
               <FileText aria-hidden="true" size={17} />
             </header>
-            <ArchivePreview documents={documents} removedSummary={removedSummary} compact />
+            {loading && documents.length === 0
+              ? <p className="archive-state"><LoaderCircle aria-hidden="true" className="archive-spinner" size={16} /> Menunggu data arsip...</p>
+              : documents.length
+                ? <ArchivePreview documents={documents} compact />
+                : <p className="archive-empty">Pratinjau tersedia setelah arsip berhasil dimuat.</p>}
             <div className="archive-preview-actions no-print">
-              <button className="archive-open-preview" onClick={() => setDialog('preview')} type="button">
+              <button
+                className="archive-open-preview"
+                disabled={!documents.length}
+                onClick={() => setDialog('preview')}
+                type="button"
+              >
                 <BookOpenText aria-hidden="true" size={13} /> Buka pratinjau
               </button>
-              <button className="archive-download-button" onClick={() => window.print()} type="button">
-                <Printer aria-hidden="true" size={13} /> Unduh PDF
+              <button
+                className="archive-download-button"
+                disabled={!documents.length}
+                onClick={() => window.print()}
+                type="button"
+              >
+                <Printer aria-hidden="true" size={13} /> Cetak / Simpan PDF
               </button>
             </div>
+            <p className="archive-download-note">Backend belum menyediakan endpoint unduh berkas. PDF dibuat lewat dialog cetak browser.</p>
           </section>
         </div>
 
         <aside className="archive-disclaimer no-print">
-          Arsip ini mendokumentasikan proses, bukan mengesahkan kepemilikan atau hasil musyawarah.
-          <span>Data contoh tidak membutuhkan akun dan tersimpan hanya pada tampilan sesi ini.</span>
+          Arsip ini merangkum data yang tersedia dari endpoint backend; kelengkapan data bergantung pada sumber masing-masing.
+          <span>Dokumentasi digital bukan pengesahan kepemilikan atau pengganti keputusan adat.</span>
         </aside>
+
+        <div className="archive-print-only">
+          <ArchivePreview documents={documents} />
+        </div>
       </div>
 
       {dialog && (
@@ -205,36 +502,60 @@ function ArsipPage() {
           if (event.target === event.currentTarget) setDialog('')
         }}>
           <section aria-labelledby="archive-dialog-title" aria-modal="true" className="modal-panel" role="dialog">
-            <div className="flex items-start justify-between gap-4">
+            <div className="archive-modal-heading">
               <div>
-                <p className="eyebrow">
-                  {dialog === 'delete' ? 'Arsip Kaum / Konfirmasi' : dialog === 'detail' ? `${selected?.type ?? 'Dokumen'} / Detail` : 'Pratinjau A4 / Draf'}
-                </p>
-                <h2 className="mt-2 font-display text-2xl font-semibold text-ink" id="archive-dialog-title">
-                  {dialog === 'delete' ? 'Hapus ringkasan?' : dialog === 'detail' ? selected?.title : 'Paket PDF'}
+                <p className="eyebrow">{dialog === 'detail' ? `${selectedDocument?.type ?? 'Dokumen'} / Detail` : 'Pratinjau A4'}</p>
+                <h2 id="archive-dialog-title">
+                  {dialog === 'detail' ? selectedDocument?.title : 'Paket PDF'}
                 </h2>
               </div>
-              <button aria-label="Tutup" className="rounded-full border border-stone-300 p-2 text-stone-600" onClick={() => setDialog('')} type="button">
-                <X size={17} />
+              <button aria-label="Tutup" className="archive-close-button" onClick={() => setDialog('')} type="button">
+                <X aria-hidden="true" size={17} />
               </button>
             </div>
-            {dialog === 'delete' ? (
+
+            {dialog === 'detail' ? (
               <>
-                <p className="mt-3 text-xs leading-6 text-stone-600">
-                  Ringkasan M-01 akan dihapus dari arsip sesi demo. Ranji dan catatan Harato tetap tersedia.
-                </p>
-                <div className="mt-5 flex flex-wrap justify-end gap-2">
-                  <button className="button button-outline" onClick={() => setDialog('')} type="button">Batal</button>
-                  <button className="button button-primary" onClick={removeSummary} type="button">Ya, hapus</button>
-                </div>
-              </>
-            ) : dialog === 'detail' ? (
-              <>
-                <p className="mt-3 text-xs leading-6 text-stone-600">{selected?.detail}</p>
-                <div className="mt-5 flex flex-wrap justify-end gap-2">
+                {detailLoading && (
+                  <p className="archive-state">
+                    <LoaderCircle aria-hidden="true" className="archive-spinner" size={16} />
+                    Memuat detail dari backend...
+                  </p>
+                )}
+                {detailError && (
+                  <div aria-live="assertive" className="archive-errors" role="alert">
+                    <AlertCircle aria-hidden="true" size={15} />
+                    <span>{detailError}</span>
+                    <button onClick={reloadDetail} type="button">Coba lagi</button>
+                  </div>
+                )}
+                {!detailLoading && !detailError && selectedDocument?.kind === 'ranji' && Array.isArray(selectedDetail) && (
+                  <div className="archive-ranji-detail">
+                    <p>{countMembers(selectedDetail)} anggota diambil dari endpoint pohon Ranji.</p>
+                    <ul>
+                      {flattenRanji(selectedDetail).map((person) => (
+                        <li key={person.id} style={{ paddingLeft: `${person.level * 16}px` }}>
+                          <strong>{person.nama}</strong>
+                          <span>ID {person.id}{person.jenis_kelamin ? ` · ${person.jenis_kelamin}` : ''}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {!detailLoading && !detailError && selectedDocument?.kind !== 'ranji' && selectedDetail && (
+                  <dl className="archive-detail-fields">
+                    {detailRows.map(([label, value]) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{formatDetailValue(value)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                <div className="archive-modal-actions">
                   <button className="button button-outline" onClick={() => setDialog('')} type="button">Tutup</button>
-                  {selected?.route && (
-                    <Link className="button button-primary" onClick={() => setDialog('')} to={selected.route}>
+                  {selectedDocument?.route && (
+                    <Link className="button button-primary" onClick={() => setDialog('')} to={selectedDocument.route}>
                       Lihat halaman <ArrowRight aria-hidden="true" size={13} />
                     </Link>
                   )}
@@ -242,14 +563,14 @@ function ArsipPage() {
               </>
             ) : (
               <>
-                <p className="mt-2 text-xs leading-5 text-stone-600">A4 · Ringkasan satu sesi · Untuk ditinjau kaum</p>
+                <p className="archive-preview-description">Salinan ini memuat catatan yang berhasil diambil dari backend.</p>
                 <div className="mt-4 max-h-[58vh] overflow-auto bg-[#f9f3e9] p-3 sm:p-5">
-                  <ArchivePreview documents={documents} removedSummary={removedSummary} />
+                  <ArchivePreview documents={documents} />
                 </div>
-                <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <div className="archive-modal-actions">
                   <button className="button button-outline" onClick={() => setDialog('')} type="button">Tutup</button>
                   <button className="button button-primary" onClick={() => window.print()} type="button">
-                    <Printer aria-hidden="true" size={14} /> Unduh PDF
+                    <Printer aria-hidden="true" size={14} /> Cetak / Simpan PDF
                   </button>
                 </div>
               </>
@@ -258,6 +579,7 @@ function ArsipPage() {
         </div>
       )}
     </main>
+    </TranslatedUi>
   )
 }
 

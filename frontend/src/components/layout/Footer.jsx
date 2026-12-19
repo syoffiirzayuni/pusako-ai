@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import BrandLogo from './BrandLogo'
 import MinangkabauOrnament from './MinangkabauOrnament'
 import { navigation } from '../../data/homeContent'
+import { TranslatedUi } from '../../i18n/LanguageContext'
 
 const footerLinks = navigation.map((item) => ({
   ...item,
@@ -41,6 +42,7 @@ function Footer() {
   }, [])
 
   return (
+    <TranslatedUi>
     <footer
       className={`site-footer home-site-footer${isVisible ? ' is-visible' : ''}`}
       ref={footerRef}
@@ -96,6 +98,7 @@ function Footer() {
       </div>
       <MinangkabauOrnament placement="bottom" />
     </footer>
+    </TranslatedUi>
   )
 }
 

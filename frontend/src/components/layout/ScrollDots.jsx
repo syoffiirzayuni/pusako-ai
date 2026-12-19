@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { TranslatedUi } from '../../i18n/LanguageContext'
 
 const positions = [
   { label: 'awal halaman', progress: 0 },
@@ -39,6 +40,7 @@ function ScrollDots() {
   }
 
   return (
+    <TranslatedUi>
     <div aria-label="Navigasi gulir halaman" className="page-scroll-dots" role="group">
       {positions.map((position, index) => (
         <button
@@ -51,6 +53,7 @@ function ScrollDots() {
         />
       ))}
     </div>
+    </TranslatedUi>
   )
 }
 

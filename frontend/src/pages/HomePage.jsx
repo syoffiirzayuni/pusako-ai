@@ -4,6 +4,7 @@ import { ArrowRight, Sparkles } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import FeatureCard from '../components/ui/FeatureCard'
 import { homeFeatures, inheritanceTypes } from '../data/homeContent'
+import { TranslatedUi } from '../i18n/LanguageContext'
 
 const bundoGreetings = [
   'Salamaik Datang Dunsanak Pusako.Ai!',
@@ -80,6 +81,7 @@ function HomePage() {
   }
 
   return (
+    <TranslatedUi>
     <main className="home-page">
       <section className="home-hero">
         <div className="home-container home-hero-layout">
@@ -208,6 +210,7 @@ function HomePage() {
         </aside>
       </section>
     </main>
+    </TranslatedUi>
   )
 }
 

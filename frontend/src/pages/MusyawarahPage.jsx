@@ -1,307 +1,523 @@
-import { useState } from 'react'
-import { ArrowRight, Check, ChevronDown, FileText, MessageCircle, Users, X } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useState } from 'react'
+import { AlertCircle, FileText, LoaderCircle, MessageCircle, Plus, RefreshCw, Save, Trash2, Users, X } from 'lucide-react'
+import { apiRequest } from '../services/apiClient'
+import { TranslatedUi } from '../i18n/LanguageContext'
 
-const roles = [
-  {
-    name: 'Mamak',
-    person: 'Idris Dt. Rajo Nan Sati',
-    message: 'Sebelum membicarakan gadai, pastikan dulu asal-usul sawah ini dan siapa saja anggota kaum yang perlu didengar.',
-  },
-  {
-    name: 'Bundo Kanduang',
-    person: 'Nuraini',
-    message: 'Sepengetahuan saya, sawah ini turun dari Nenek Siti Rahmah. Riwayatnya perlu kita cocokkan dengan cerita keluarga.',
-  },
-  {
-    name: 'Kemenakan',
-    person: 'Nisa',
-    message: 'Kalau begitu, saya usul kita menghubungi anggota kaum yang belum hadir sebelum membahas langkah berikutnya.',
-  },
+const meetingStatuses = [
+  { value: 'draft', label: 'Draf' },
+  { value: 'berlangsung', label: 'Berlangsung' },
+  { value: 'selesai', label: 'Selesai' },
 ]
 
-const scenarios = [
-  {
-    id: 'M-01',
-    title: 'Kaum berencana menggadai sawah',
-    asset: 'Sawah Kaum di Banda Gadang',
-    assetId: 'A-01',
-    source: 'Siti Rahmah · P-01',
-  },
-  {
-    id: 'M-02',
-    title: 'Pengelolaan rumah gadang',
-    asset: 'Rumah Gadang Kaum',
-    assetId: 'A-02',
-    source: 'Nuraini · P-02',
-  },
-]
+const emptyMeetingForm = {
+  judul: '',
+  deskripsi: '',
+  status: 'draft',
+  hasil: '',
+}
 
-function MeetingAvatar({ role }) {
-  const roleClass = role.name.toLowerCase().replace(/\s+/g, '-')
+function mapMeeting(meeting) {
+  if (
+    !meeting
+    || !Number.isInteger(meeting.id)
+    || typeof meeting.judul !== 'string'
+    || !meeting.judul.trim()
+    || !meetingStatuses.some((status) => status.value === meeting.status)
+  ) {
+    throw new Error('Backend mengembalikan data musyawarah yang tidak valid.')
+  }
 
-  return (
-    <span aria-hidden="true" className={`meeting-avatar meeting-avatar-${roleClass}`}>
-      <svg fill="none" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="18" cy="18" fill="currentColor" r="18" />
-        <path d="M3 36c1.1-7.5 6-11.2 15-11.2S31.9 28.5 33 36H3Z" fill="#6F5541" />
-        {role.name === 'Mamak' ? (
-          <path d="M9 14c.2-7.3 3.2-11 9-11s8.8 3.7 9 11c-2.7-2.4-5.6-3.5-9-3.5S11.7 11.6 9 14Z" fill="#45332D" />
-        ) : (
-          <path d="M7 17C6 8.3 10.1 3 18 3s12 5.3 11 14l-2.2 10.2-8.8-4.1-8.8 4.1L7 17Z" fill={role.name === 'Bundo Kanduang' ? '#9D4451' : '#557765'} />
-        )}
-        <ellipse cx="18" cy="17" fill="#D99D76" rx="7.5" ry="9.2" />
-        <path d="M13.2 16.3h.1m9.4 0h.1" stroke="#382A25" strokeLinecap="round" strokeWidth="1.3" />
-        <path d="M15.5 21c1.5 1.1 3.5 1.1 5 0" stroke="#8E5145" strokeLinecap="round" strokeWidth="1.1" />
-        {role.name === 'Mamak' && <path d="M14 20c1.1-1 2.4-1.1 4-.5 1.6-.6 2.9-.5 4 .5-1.1 1-2.4 1.3-4 1.3s-2.9-.3-4-1.3Z" fill="#45332D" />}
-      </svg>
-    </span>
-  )
+  return {
+    id: meeting.id,
+    judul: meeting.judul,
+    deskripsi: meeting.deskripsi ?? '',
+    status: meeting.status,
+    hasil: meeting.hasil ?? '',
+  }
+}
+
+function getStatusLabel(status) {
+  return meetingStatuses.find((item) => item.value === status)?.label ?? status
 }
 
 function MusyawarahPage() {
-  const [scenario, setScenario] = useState(scenarios[0])
-  const [currentRole, setCurrentRole] = useState(roles[2])
-  const [opinion, setOpinion] = useState('')
-  const [messages, setMessages] = useState([])
-  const [activeDialog, setActiveDialog] = useState('')
+  const [meetings, setMeetings] = useState([])
+  const [selectedId, setSelectedId] = useState(null)
+  const [selectedMeeting, setSelectedMeeting] = useState(null)
+  const [meetingForm, setMeetingForm] = useState(emptyMeetingForm)
+  const [createForm, setCreateForm] = useState({ judul: '', deskripsi: '' })
+  const [listLoading, setListLoading] = useState(true)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [listError, setListError] = useState('')
+  const [detailError, setDetailError] = useState('')
   const [notice, setNotice] = useState('')
-  const scenarioRoles = scenario.id === 'M-02'
-    ? roles.map((role) => ({
-      ...role,
-      message: role.message.replace(/sawah/gi, 'rumah gadang').replace(/gadai/gi, 'pengelolaan'),
-    }))
-    : roles
-  const opinionSubject = scenario.id === 'M-01' ? 'sawah' : 'rumah gadang'
-  const suggestedOpinions = [
-    `Bagaimana jika kita mencatat riwayat ${opinionSubject} dulu?`,
-    'Mari dengarkan anggota kaum yang belum hadir.',
-  ]
-  const scenarioPoints = scenario.id === 'M-01'
-    ? [
-      'Dengarkan dan minta persetujuan anggota kaum.',
-      'Cocokkan asal-usul sawah dengan catatan Ranji.',
-      'Konsultasikan ketentuan gadai dengan ninik mamak.',
-    ]
-    : [
-      'Dengarkan pendapat anggota kaum yang terlibat.',
-      'Cocokkan riwayat rumah gadang dengan catatan Ranji.',
-      'Musyawarahkan pengelolaan bersama ninik mamak.',
-    ]
+  const [noticeType, setNoticeType] = useState('success')
+  const [detailReloadToken, setDetailReloadToken] = useState(0)
+  const [isCreateOpen, setIsCreateOpen] = useState(false)
 
-  function submitOpinion(event) {
-    event.preventDefault()
-    if (!opinion.trim()) {
-      setNotice('Tulis atau pilih contoh pendapat sebelum mengirim.')
-      return
+  const refreshMeetings = useCallback(async ({ preferredId = null, showNotice = false } = {}) => {
+    setListLoading(true)
+    setListError('')
+
+    try {
+      const response = await apiRequest('/musyawarah/')
+      if (!Array.isArray(response)) {
+        throw new Error('Backend tidak mengembalikan daftar musyawarah dalam format array.')
+      }
+
+      const loadedMeetings = response.map(mapMeeting)
+      setMeetings(loadedMeetings)
+      setSelectedId((currentId) => {
+        if (preferredId != null && loadedMeetings.some((meeting) => meeting.id === preferredId)) {
+          return preferredId
+        }
+        if (loadedMeetings.some((meeting) => meeting.id === currentId)) return currentId
+        return loadedMeetings[0]?.id ?? null
+      })
+      setDetailReloadToken((current) => current + 1)
+      if (showNotice) {
+        setNotice('Daftar musyawarah berhasil dimuat ulang dari backend.')
+        setNoticeType('success')
+      }
+      return true
+    } catch (error) {
+      setListError(error instanceof Error ? error.message : 'Daftar musyawarah gagal dimuat.')
+      return false
+    } finally {
+      setListLoading(false)
     }
-    setMessages((current) => [...current, {
-      id: `${Date.now()}-${current.length}`,
-      role: currentRole,
-      text: opinion.trim(),
-    }])
-    setOpinion('')
-    setNotice('Pendapat ditambahkan ke simulasi lokal ini. Tidak ada sesi musyawarah yang dikirim.')
+  }, [])
+
+  useEffect(() => {
+    refreshMeetings()
+  }, [refreshMeetings])
+
+  useEffect(() => {
+    if (selectedId == null) {
+      setSelectedMeeting(null)
+      setMeetingForm(emptyMeetingForm)
+      setDetailLoading(false)
+      setDetailError('')
+      return undefined
+    }
+
+    let active = true
+    setSelectedMeeting(null)
+    setDetailLoading(true)
+    setDetailError('')
+
+    apiRequest(`/musyawarah/${selectedId}`)
+      .then((response) => {
+        if (!active) return
+        const detail = mapMeeting(response)
+        if (detail.id !== selectedId) {
+          throw new Error('Backend mengembalikan detail musyawarah yang tidak sesuai.')
+        }
+        setSelectedMeeting(detail)
+        setMeetingForm({
+          judul: detail.judul,
+          deskripsi: detail.deskripsi,
+          status: detail.status,
+          hasil: detail.hasil,
+        })
+      })
+      .catch((error) => {
+        if (!active) return
+        setDetailError(error instanceof Error ? error.message : 'Detail musyawarah gagal dimuat.')
+      })
+      .finally(() => {
+        if (active) setDetailLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [selectedId, detailReloadToken])
+
+  function showError(message) {
+    setNotice(message)
+    setNoticeType('error')
   }
 
+  async function createMeeting(event) {
+    event.preventDefault()
+    if (!createForm.judul.trim()) {
+      showError('Judul musyawarah wajib diisi.')
+      return
+    }
+
+    setCreating(true)
+    setNotice('')
+
+    try {
+      const createdMeeting = mapMeeting(await apiRequest('/musyawarah/', {
+        method: 'POST',
+        body: JSON.stringify({
+          judul: createForm.judul.trim(),
+          deskripsi: createForm.deskripsi.trim() || null,
+        }),
+      }))
+
+      setMeetings((current) => [
+        createdMeeting,
+        ...current.filter((meeting) => meeting.id !== createdMeeting.id),
+      ])
+      setSelectedId(createdMeeting.id)
+      setSelectedMeeting(createdMeeting)
+      setMeetingForm({
+        judul: createdMeeting.judul,
+        deskripsi: createdMeeting.deskripsi,
+        status: createdMeeting.status,
+        hasil: createdMeeting.hasil,
+      })
+      setCreateForm({ judul: '', deskripsi: '' })
+      setIsCreateOpen(false)
+      setNotice('Musyawarah berhasil dibuat dan disimpan ke backend.')
+      setNoticeType('success')
+      await refreshMeetings({ preferredId: createdMeeting.id })
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Musyawarah gagal dibuat.')
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  async function updateMeeting(event) {
+    event.preventDefault()
+    if (selectedId == null) return
+    if (!meetingForm.judul.trim()) {
+      showError('Judul musyawarah wajib diisi.')
+      return
+    }
+
+    setSaving(true)
+    setNotice('')
+    try {
+      const updatedMeeting = mapMeeting(await apiRequest(`/musyawarah/${selectedId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          judul: meetingForm.judul.trim(),
+          deskripsi: meetingForm.deskripsi.trim() || null,
+          status: meetingForm.status,
+          hasil: meetingForm.hasil.trim() || null,
+        }),
+      }))
+
+      setSelectedMeeting(updatedMeeting)
+      setMeetings((current) => current.map((meeting) => (
+        meeting.id === updatedMeeting.id ? updatedMeeting : meeting
+      )))
+      setMeetingForm({
+        judul: updatedMeeting.judul,
+        deskripsi: updatedMeeting.deskripsi,
+        status: updatedMeeting.status,
+        hasil: updatedMeeting.hasil,
+      })
+      setNotice('Perubahan musyawarah berhasil disimpan ke backend.')
+      setNoticeType('success')
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Perubahan musyawarah gagal disimpan.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deleteMeeting() {
+    if (selectedId == null || !selectedMeeting) return
+    if (!window.confirm(`Hapus musyawarah “${selectedMeeting.judul}”?`)) return
+
+    setDeleting(true)
+    setNotice('')
+    try {
+      const deletedId = selectedId
+      await apiRequest(`/musyawarah/${deletedId}`, { method: 'DELETE' })
+      setMeetings((current) => current.filter((meeting) => meeting.id !== deletedId))
+      setSelectedId((currentId) => (currentId === deletedId ? null : currentId))
+      setSelectedMeeting(null)
+      setNotice('Musyawarah berhasil dihapus dari backend.')
+      setNoticeType('success')
+      await refreshMeetings()
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Musyawarah gagal dihapus.')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const activeMeeting = selectedMeeting?.id === selectedId
+    ? selectedMeeting
+    : meetings.find((meeting) => meeting.id === selectedId) ?? null
+
   return (
+    <TranslatedUi>
     <main className="meeting-page">
       <div className="meeting-container">
         <header className="meeting-intro">
           <div className="meeting-eyebrow-row">
-            <p className="meeting-eyebrow">04 / Simulasi adat</p>
-            <span>Sesi {scenario.id}</span>
+            <p className="meeting-eyebrow">04 / Musyawarah kaum</p>
+            <span>{activeMeeting ? `Sesi #${activeMeeting.id}` : 'Belum ada sesi'}</span>
           </div>
           <h1>Ruang Musyawarah</h1>
-          <p>Latih cara menyampaikan pendapat dan rangkum hal yang perlu dibawa ke musyawarah kaum.</p>
+          <p>Kelola sesi musyawarah kaum dan catat hasil pembahasannya.</p>
         </header>
 
         <section className="meeting-scenario-card">
           <span className="meeting-scenario-icon"><Users aria-hidden="true" size={14} /></span>
           <div className="meeting-scenario-copy">
-            <p className="meeting-eyebrow">Skenario aktif</p>
-            <h2>{scenario.title}</h2>
-            <p>{scenario.asset} · {scenario.assetId}</p>
+            <p className="meeting-eyebrow">Sesi terpilih</p>
+            <h2>{activeMeeting?.judul ?? 'Belum ada musyawarah'}</h2>
+            <p>
+              {activeMeeting
+                ? `ID ${activeMeeting.id} · ${getStatusLabel(activeMeeting.status)}`
+                : 'Buat sesi baru atau muat daftar dari backend.'}
+            </p>
           </div>
-          <button className="meeting-outline-button meeting-change-scenario" onClick={() => setActiveDialog('scenario')} type="button">
-            <span>Ganti skenario</span> <ChevronDown aria-hidden="true" size={9} />
-          </button>
+          <div className="meeting-header-actions">
+            <button
+              className="meeting-outline-button"
+              disabled={listLoading}
+              onClick={() => refreshMeetings({ showNotice: true })}
+              type="button"
+            >
+              <RefreshCw aria-hidden="true" className={listLoading ? 'meeting-spinner' : ''} size={13} />
+              Muat ulang
+            </button>
+            <button className="meeting-submit-button" onClick={() => setIsCreateOpen(true)} type="button">
+              <Plus aria-hidden="true" size={14} /> Buat musyawarah
+            </button>
+          </div>
         </section>
 
+        {notice && (
+          <p aria-live={noticeType === 'error' ? 'assertive' : 'polite'} className={`meeting-notice${noticeType === 'error' ? ' meeting-notice-error' : ''}`}>
+            {noticeType === 'error' && <AlertCircle aria-hidden="true" size={15} />}
+            {notice}
+          </p>
+        )}
+
         <div className="meeting-layout">
-          <section className="meeting-panel meeting-discussion">
+          <section aria-label="Daftar musyawarah" className="meeting-panel meeting-list-panel">
             <div className="meeting-discussion-heading">
               <div>
-                <h2>Diskusi kaum</h2>
-                <p>3 peran dari Ranji Chaniago</p>
+                <h2>Daftar musyawarah</h2>
+                <p>{meetings.length} sesi tersimpan di backend</p>
               </div>
-              <span className="meeting-simulation-badge">Simulasi AI</span>
             </div>
 
-            <div className="meeting-conversation">
-              {scenarioRoles.map((role) => (
-                <article className={`meeting-message meeting-message-${role.name.toLowerCase().replace(/\s+/g, '-')}`} key={role.name}>
-                  <MeetingAvatar role={role} />
-                  <div className="meeting-message-body">
-                    <p className="meeting-speaker"><strong>{role.name}</strong><span>{role.person}</span></p>
-                    <p className="meeting-bubble">{role.message}</p>
-                  </div>
-                </article>
-              ))}
-              {messages.map((message) => (
-                <article className={`meeting-message meeting-message-${message.role.name.toLowerCase().replace(/\s+/g, '-')}`} key={message.id}>
-                  <MeetingAvatar role={message.role} />
-                  <div className="meeting-message-body">
-                    <p className="meeting-speaker"><strong>{message.role.name} · Anda</strong><span>{message.role.person}</span></p>
-                    <p className="meeting-bubble">{message.text}</p>
-                  </div>
-                </article>
-              ))}
-            </div>
+            {listError && (
+              <p aria-live="assertive" className="meeting-error">
+                <AlertCircle aria-hidden="true" size={15} />
+                <span>Daftar musyawarah gagal dimuat: {listError}</span>
+                <button onClick={() => refreshMeetings()} type="button">Coba lagi</button>
+              </p>
+            )}
 
-            <form className="meeting-opinion-form" onSubmit={submitOpinion}>
-              <label className="meeting-role-field">
-                <span>Peran Anda</span>
-                <span className="meeting-role-select">
-                  <select onChange={(event) => {
-                    setCurrentRole(roles.find((role) => role.name === event.target.value) ?? roles[2])
-                  }} value={currentRole.name}>
-                    {roles.map((role) => <option key={role.name} value={role.name}>{role.name} · {role.person}</option>)}
-                  </select>
-                  <ChevronDown aria-hidden="true" size={9} />
-                </span>
-              </label>
-              <div className="meeting-opinion-field">
-                <textarea
-                  aria-label="Pendapat"
-                  onChange={(event) => {
-                    setOpinion(event.target.value)
+            <div aria-busy={listLoading} className="meeting-list">
+              {listLoading && meetings.length === 0 && (
+                <p className="meeting-state">
+                  <LoaderCircle aria-hidden="true" className="meeting-spinner" size={16} />
+                  Memuat daftar musyawarah...
+                </p>
+              )}
+              {!listLoading && !listError && meetings.length === 0 && (
+                <p className="meeting-state">Belum ada sesi musyawarah. Buat sesi pertama untuk memulai.</p>
+              )}
+              {meetings.map((meeting) => (
+                <button
+                  aria-pressed={selectedId === meeting.id}
+                  className={`meeting-list-item${selectedId === meeting.id ? ' meeting-list-item-active' : ''}`}
+                  key={meeting.id}
+                  onClick={() => {
+                    setSelectedId(meeting.id)
                     setNotice('')
                   }}
-                  placeholder={suggestedOpinions[0]}
-                  value={opinion}
-                />
-                <details className="meeting-suggestions">
-                  <summary>Ketuk untuk memilih contoh pendapat</summary>
-                  <div>
-                    {suggestedOpinions.map((suggestion) => (
-                      <button key={suggestion} onClick={(event) => {
-                        setOpinion(suggestion)
-                        setNotice('')
-                        event.currentTarget.closest('details').open = false
-                      }} type="button">
-                        {suggestion}
-                      </button>
-                    ))}
-                  </div>
-                </details>
-              </div>
-              <div className="meeting-submit-row">
-                {notice && <p aria-live="polite">{notice}</p>}
-                <button className="meeting-submit-button" type="submit">
-                  <ArrowRight aria-hidden="true" size={10} /> Kirim pendapat
+                  type="button"
+                >
+                  <span className="meeting-list-item-main">
+                    <span className="meeting-list-item-id">SESI #{meeting.id}</span>
+                    <strong>{meeting.judul}</strong>
+                    <span>{meeting.deskripsi || 'Belum ada deskripsi.'}</span>
+                  </span>
+                  <span className={`meeting-status meeting-status-${meeting.status}`}>
+                    {getStatusLabel(meeting.status)}
+                  </span>
                 </button>
-              </div>
-            </form>
+              ))}
+            </div>
           </section>
 
           <aside className="meeting-sidebar">
-            <section className="meeting-panel meeting-points">
+            <section aria-live="polite" className="meeting-panel meeting-detail-panel">
               <div className="meeting-sidebar-heading">
-                <span className="meeting-sidebar-icon"><Check aria-hidden="true" size={11} /></span>
+                <span className="meeting-sidebar-icon"><FileText aria-hidden="true" size={14} /></span>
                 <div>
-                  <h2>Poin penting</h2>
-                  <p>Dicatat dari diskusi sesi ini</p>
+                  <h2>Detail musyawarah</h2>
+                  <p>{activeMeeting ? `Sesi #${activeMeeting.id}` : 'Pilih sesi dari daftar'}</p>
                 </div>
               </div>
-              <ol>
-                {scenarioPoints.map((point, index) => (
-                  <li key={point}>
-                    <span>0{index + 1}</span>
-                    <p>{point}</p>
-                  </li>
-                ))}
-              </ol>
-              <button className="meeting-summary-button" onClick={() => setActiveDialog('summary')} type="button">
-                <FileText aria-hidden="true" size={9} /> Ringkas Hasil
-              </button>
+
+              {detailLoading && (
+                <p className="meeting-state">
+                  <LoaderCircle aria-hidden="true" className="meeting-spinner" size={16} />
+                  Memuat detail musyawarah...
+                </p>
+              )}
+              {detailError && (
+                <p aria-live="assertive" className="meeting-error">
+                  <AlertCircle aria-hidden="true" size={15} />
+                  <span>Detail musyawarah gagal dimuat: {detailError}</span>
+                  <button onClick={() => setDetailReloadToken((current) => current + 1)} type="button">Coba lagi</button>
+                </p>
+              )}
+              {!detailLoading && !detailError && !activeMeeting && (
+                <p className="meeting-state">Detail sesi akan tampil setelah musyawarah dipilih.</p>
+              )}
+              {activeMeeting && !detailLoading && !detailError && (
+                <form className="meeting-edit-form" onSubmit={updateMeeting}>
+                  <label className="meeting-field">
+                    <span>Judul</span>
+                    <input
+                      onChange={(event) => setMeetingForm((current) => ({ ...current, judul: event.target.value }))}
+                      required
+                      value={meetingForm.judul}
+                    />
+                  </label>
+                  <label className="meeting-field">
+                    <span>Deskripsi</span>
+                    <textarea
+                      onChange={(event) => setMeetingForm((current) => ({ ...current, deskripsi: event.target.value }))}
+                      rows={3}
+                      value={meetingForm.deskripsi}
+                    />
+                  </label>
+                  <label className="meeting-field">
+                    <span>Status</span>
+                    <select
+                      onChange={(event) => setMeetingForm((current) => ({ ...current, status: event.target.value }))}
+                      value={meetingForm.status}
+                    >
+                      {meetingStatuses.map((status) => (
+                        <option key={status.value} value={status.value}>{status.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="meeting-field">
+                    <span>Hasil musyawarah</span>
+                    <textarea
+                      onChange={(event) => setMeetingForm((current) => ({ ...current, hasil: event.target.value }))}
+                      placeholder={meetingForm.status === 'selesai' ? 'Wajib diisi untuk status selesai.' : 'Belum ada hasil.'}
+                      required={meetingForm.status === 'selesai'}
+                      rows={4}
+                      value={meetingForm.hasil}
+                    />
+                    {meetingForm.status === 'selesai' && (
+                      <small>Backend mewajibkan hasil ketika status musyawarah selesai.</small>
+                    )}
+                  </label>
+                  <div className="meeting-form-actions">
+                    <button className="meeting-submit-button" disabled={saving || deleting} type="submit">
+                      {saving
+                        ? <LoaderCircle aria-hidden="true" className="meeting-spinner" size={14} />
+                        : <Save aria-hidden="true" size={14} />}
+                      {saving ? 'Menyimpan...' : 'Simpan perubahan'}
+                    </button>
+                    <button
+                      className="meeting-delete-button"
+                      disabled={saving || deleting}
+                      onClick={deleteMeeting}
+                      type="button"
+                    >
+                      {deleting
+                        ? <LoaderCircle aria-hidden="true" className="meeting-spinner" size={14} />
+                        : <Trash2 aria-hidden="true" size={14} />}
+                      {deleting ? 'Menghapus...' : 'Hapus'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </section>
 
-            <section className="meeting-panel meeting-harato-card">
-              <p className="meeting-eyebrow">Terhubung ke Harato</p>
-              <h2>{scenario.asset}</h2>
-              <p>{scenario.assetId} · Asal dari {scenario.source}</p>
-              <Link to="/harato">
-                <ArrowRight aria-hidden="true" size={9} /> Lihat aset di Harato Saya
-              </Link>
+            <section className="meeting-panel meeting-capability-note">
+              <p className="meeting-eyebrow">Tanggapan</p>
+              <h2><MessageCircle aria-hidden="true" size={16} /> Komentar belum tersedia</h2>
+              <p>Backend saat ini belum menyediakan endpoint komentar atau balasan. Hasil pembahasan dapat dicatat pada kolom hasil musyawarah.</p>
             </section>
           </aside>
         </div>
 
         <aside className="meeting-adat-note">
-          <strong><MessageCircle aria-hidden="true" size={10} /> Adat Salingka Nagari</strong>
-          <span>Simulasi AI adalah latihan, bukan pengganti musyawarah kaum atau keputusan adat yang sebenarnya.</span>
+          <strong><MessageCircle aria-hidden="true" size={14} /> Adat Salingka Nagari</strong>
+          <span>Catatan digital membantu dokumentasi, tetapi tidak menggantikan musyawarah kaum atau keputusan adat yang sebenarnya.</span>
         </aside>
       </div>
 
-      {activeDialog && (
-        <div className="modal-backdrop" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setActiveDialog('')
-        }}>
-          <section aria-labelledby="meeting-dialog-title" aria-modal="true" className="modal-panel" role="dialog">
-            <div className="flex items-start justify-between gap-4">
+      {isCreateOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !creating) setIsCreateOpen(false)
+          }}
+        >
+          <section aria-labelledby="meeting-create-title" aria-modal="true" className="modal-panel" role="dialog">
+            <div className="meeting-modal-heading">
               <div>
-                <p className="eyebrow">{activeDialog === 'scenario' ? 'Konteks sesi' : 'Dokumentasi kaum'}</p>
-                <h2 className="mt-2 font-display text-2xl font-semibold text-ink" id="meeting-dialog-title">
-                  {activeDialog === 'scenario' ? 'Pilih skenario' : 'Ringkasan musyawarah'}
-                </h2>
+                <p className="eyebrow">Sesi baru</p>
+                <h2 id="meeting-create-title">Buat musyawarah</h2>
               </div>
-              <button aria-label="Tutup" className="rounded-full border border-stone-300 p-2 text-stone-600" onClick={() => setActiveDialog('')} type="button">
-                <X size={17} />
+              <button
+                aria-label="Tutup"
+                className="meeting-close-button"
+                disabled={creating}
+                onClick={() => setIsCreateOpen(false)}
+                type="button"
+              >
+                <X aria-hidden="true" size={17} />
               </button>
             </div>
-            {activeDialog === 'scenario' ? (
-              <>
-                <p className="mt-2 text-xs leading-5 text-stone-600">Gunakan aset Harato Saya dan anggota Ranji Kaum Chaniago.</p>
-                <div className="mt-4 space-y-2">
-                  {scenarios.map((item) => (
-                    <button className={`w-full border p-3 text-left ${scenario.id === item.id ? 'border-maroon bg-[#f9f3e9]' : 'border-[#e6d9c9] bg-white'}`} key={item.id} onClick={() => {
-                      setScenario(item)
-                      setMessages([])
-                      setNotice('')
-                      setActiveDialog('')
-                    }} type="button">
-                      <span className="text-[9px] font-semibold tracking-[.1em] text-stone-500">{item.id} · {item.assetId}</span>
-                      <span className="mt-1 block text-sm font-medium text-ink">{item.title}</span>
-                      <span className="mt-1 block text-[10px] text-stone-500">{item.asset}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <>
-                <p className="mt-2 text-xs text-stone-600">{scenario.asset} · {scenario.assetId}</p>
-                <div className="mt-4 border border-[#e6d9c9] bg-[#f9f3e9] p-4">
-                  <p className="eyebrow">Ringkasan diskusi</p>
-                  <p className="mt-2 text-xs leading-6 text-stone-700">
-                    Kaum membahas {scenario.title.toLocaleLowerCase('id')}. Peserta mengusulkan untuk memeriksa riwayat
-                    aset dan mendengarkan anggota kaum yang belum hadir sebelum menentukan langkah
-                    selanjutnya. {messages.length ? `${messages.length} pendapat latihan tercatat.` : ''}
-                  </p>
-                </div>
-                <p className="mt-3 text-[10px] leading-5 text-stone-500">Contoh ringkasan sesi, bukan keputusan adat.</p>
-              </>
-            )}
-            <div className="mt-5 flex justify-end">
-              <button className="button button-outline" onClick={() => setActiveDialog('')} type="button">
-                {activeDialog === 'summary' && messages.length ? <Check aria-hidden="true" size={14} /> : <X aria-hidden="true" size={14} />}
-                Tutup
-              </button>
-            </div>
+            <form className="meeting-edit-form" onSubmit={createMeeting}>
+              <label className="meeting-field">
+                <span>Judul</span>
+                <input
+                  autoFocus
+                  onChange={(event) => setCreateForm((current) => ({ ...current, judul: event.target.value }))}
+                  required
+                  value={createForm.judul}
+                />
+              </label>
+              <label className="meeting-field">
+                <span>Deskripsi</span>
+                <textarea
+                  onChange={(event) => setCreateForm((current) => ({ ...current, deskripsi: event.target.value }))}
+                  rows={4}
+                  value={createForm.deskripsi}
+                />
+              </label>
+              <p className="meeting-create-hint">Sesi baru dibuat dengan status draf.</p>
+              <div className="meeting-form-actions">
+                <button className="meeting-submit-button" disabled={creating} type="submit">
+                  {creating
+                    ? <LoaderCircle aria-hidden="true" className="meeting-spinner" size={14} />
+                    : <Plus aria-hidden="true" size={14} />}
+                  {creating ? 'Membuat...' : 'Buat sesi'}
+                </button>
+                <button
+                  className="meeting-outline-button"
+                  disabled={creating}
+                  onClick={() => setIsCreateOpen(false)}
+                  type="button"
+                >
+                  Batal
+                </button>
+              </div>
+            </form>
           </section>
         </div>
       )}
     </main>
+    </TranslatedUi>
   )
 }
 
