@@ -17,6 +17,18 @@ class ExtractionDraftCreate(BaseModel):
     cerita: str = Field(min_length=10)
 
 
+class AIExtractionRequest(BaseModel):
+    cerita: str = Field(min_length=10)
+
+    @field_validator("cerita")
+    @classmethod
+    def validate_cerita(cls, value):
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("Cerita minimal 10 karakter")
+        return value
+
+
 # =====================================
 # EXTRACTION DRAFT UPDATE
 # =====================================

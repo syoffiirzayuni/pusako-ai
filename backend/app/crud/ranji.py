@@ -1,23 +1,26 @@
 
 from sqlalchemy.orm import Session
+
 from app.models.person import Person
 
 
 def get_ranji_tree(db: Session):
-    persons = db.query(Person).all()
+    persons = db.query(Person).order_by(Person.id).all()
 
-    # Menyimpan data anggota keluarga berdasarkan ID
+    # Menyimpan anggota keluarga berdasarkan ID.
     person_map = {
         person.id: person
         for person in persons
     }
 
-    # Mengelompokkan anak berdasarkan ibu
+    # Mengelompokkan anak berdasarkan ibu.
     children_map = {}
 
     for person in persons:
         if person.ibu_id is not None:
-            children_map.setdefault(person.ibu_id, []).append(person)
+            children_map.setdefault(
+                person.ibu_id, []
+            ).append(person)
 
     def get_parent_data(parent_id):
         if parent_id is None:
@@ -25,7 +28,7 @@ def get_ranji_tree(db: Session):
 
         parent = person_map.get(parent_id)
 
-        if not parent:
+        if parent is None:
             return None
 
         return {
@@ -38,6 +41,7 @@ def get_ranji_tree(db: Session):
         if visited is None:
             visited = set()
 
+        # Mencegah siklus dalam struktur pohon.
         if person.id in visited:
             return None
 
@@ -48,7 +52,7 @@ def get_ranji_tree(db: Session):
         for child in children_map.get(person.id, []):
             child_node = build_node(child, next_visited)
 
-            if child_node:
+            if child_node is not None:
                 children.append(child_node)
 
         return {
@@ -57,22 +61,28 @@ def get_ranji_tree(db: Session):
             "jenis_kelamin": person.jenis_kelamin,
             "tanggal_lahir": (
                 person.tanggal_lahir.isoformat()
-                if person.tanggal_lahir else None
+                if person.tanggal_lahir
+                else None
             ),
             "ibu": get_parent_data(person.ibu_id),
             "ayah": get_parent_data(person.ayah_id),
             "anak": children
         }
 
-    # Akar ranji dimulai dari perempuan yang tidak memiliki data ibu
+    # Akar Ranji adalah perempuan tanpa data ibu.
     roots = [
-        person for person in persons
+        person
+        for person in persons
         if person.ibu_id is None
         and person.jenis_kelamin == "Perempuan"
     ]
 
-    return [
-        build_node(person)
-        for person in roots
-        if build_node(person) is not None
-    ]
+    result = []
+
+    for root in roots:
+        node = build_node(root)
+
+        if node is not None:
+            result.append(node)
+
+    return result

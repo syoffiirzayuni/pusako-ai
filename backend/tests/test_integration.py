@@ -673,3 +673,61 @@ def test_mysql_metadata_matches_additive_migration_contract():
     assert "information_schema.columns" in migration
     assert "fk_assets_pengelola" in migration
     assert "collate=utf8mb4_unicode_ci" in migration
+
+def test_person_rejects_circular_parent_relationship(db):
+    from app.crud.person import create_person, update_person
+    from app.schemas.person import PersonCreate, PersonUpdate
+
+    nenek = create_person(
+        db,
+        PersonCreate(
+            nama="Nenek",
+            jenis_kelamin="Perempuan"
+        )
+    )
+
+    ibu = create_person(
+        db,
+        PersonCreate(
+            nama="Ibu",
+            jenis_kelamin="Perempuan",
+            ibu_id=nenek.id
+        )
+    )
+
+    anak = create_person(
+        db,
+        PersonCreate(
+            nama="Anak",
+            jenis_kelamin="Perempuan",
+            ibu_id=ibu.id
+        )
+    )
+
+    with pytest.raises(HTTPException) as error:
+        update_person(
+            db,
+            nenek.id,
+            PersonUpdate(ibu_id=anak.id)
+        )
+
+    assert error.value.status_code == 400
+    assert "siklus" in error.value.detail.lower()
+
+
+def test_person_rejects_nonexistent_parent(db):
+    from app.crud.person import create_person
+    from app.schemas.person import PersonCreate
+
+    with pytest.raises(HTTPException) as error:
+        create_person(
+            db,
+            PersonCreate(
+                nama="Anak",
+                jenis_kelamin="Laki-laki",
+                ibu_id=999999
+            )
+        )
+
+    assert error.value.status_code == 400
+    assert "tidak ditemukan" in error.value.detail.lower()

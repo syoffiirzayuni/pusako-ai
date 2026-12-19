@@ -11,7 +11,10 @@ from app.schemas.musyawarah import (
 from app.crud import musyawarah as musyawarah_crud
 
 
-router = APIRouter(prefix="/musyawarah", tags=["Musyawarah"])
+router = APIRouter(
+    prefix="/musyawarah",
+    tags=["Musyawarah"]
+)
 
 
 @router.post(
@@ -23,7 +26,9 @@ def create_musyawarah(
     musyawarah: MusyawarahCreate,
     db: Session = Depends(get_db)
 ):
-    return musyawarah_crud.create_musyawarah(db, musyawarah)
+    return musyawarah_crud.create_musyawarah(
+        db, musyawarah
+    )
 
 
 @router.get("/", response_model=list[MusyawarahResponse])
@@ -36,7 +41,9 @@ def get_musyawarah(
     musyawarah_id: int,
     db: Session = Depends(get_db)
 ):
-    data = musyawarah_crud.get_musyawarah_by_id(db, musyawarah_id)
+    data = musyawarah_crud.get_musyawarah_by_id(
+        db, musyawarah_id
+    )
 
     if not data:
         raise HTTPException(
@@ -53,9 +60,15 @@ def update_musyawarah(
     musyawarah: MusyawarahUpdate,
     db: Session = Depends(get_db)
 ):
-    updated_data = musyawarah_crud.update_musyawarah(
-        db, musyawarah_id, musyawarah
-    )
+    try:
+        updated_data = musyawarah_crud.update_musyawarah(
+            db, musyawarah_id, musyawarah
+        )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error)
+        )
 
     if not updated_data:
         raise HTTPException(
@@ -71,7 +84,9 @@ def delete_musyawarah(
     musyawarah_id: int,
     db: Session = Depends(get_db)
 ):
-    deleted_data = musyawarah_crud.delete_musyawarah(db, musyawarah_id)
+    deleted_data = musyawarah_crud.delete_musyawarah(
+        db, musyawarah_id
+    )
 
     if not deleted_data:
         raise HTTPException(

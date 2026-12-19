@@ -1,6 +1,7 @@
 
-from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.models.asset import Asset
 from app.models.person import Person
@@ -12,7 +13,9 @@ def get_all_assets(db: Session):
 
 
 def get_asset_by_id(db: Session, asset_id: int):
-    return db.query(Asset).filter(Asset.id == asset_id).first()
+    return db.query(Asset).filter(
+        Asset.id == asset_id
+    ).first()
 
 
 def validate_person_reference(
@@ -23,58 +26,109 @@ def validate_person_reference(
     if person_id is None:
         return
 
-    owner = db.query(Person).filter(
+    person = db.query(Person).filter(
         Person.id == person_id
     ).first()
 
-    if not owner:
+    if not person:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"{field_name} dengan ID {person_id} tidak ditemukan"
+            detail=(
+                f"{field_name} dengan ID {person_id} "
+                "tidak ditemukan"
+            )
         )
 
 
 def create_asset(db: Session, asset: AssetCreate):
     validate_person_reference(
-        db, asset.pemilik_id, "Pemilik aset"
+        db,
+        asset.pemilik_id,
+        "Pemilik aset"
     )
+
     validate_person_reference(
-        db, asset.pengelola_id, "Pengelola aset"
+        db,
+        asset.pengelola_id,
+        "Pengelola aset"
     )
 
     new_asset = Asset(**asset.model_dump())
 
-    db.add(new_asset)
-    db.commit()
-    db.refresh(new_asset)
+    try:
+        db.add(new_asset)
+        db.commit()
+        db.refresh(new_asset)
 
-    return new_asset
+        return new_asset
+
+    except IntegrityError as error:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Data aset melanggar batasan "
+                "integritas database"
+            )
+        ) from error
+
+    except Exception:
+        db.rollback()
+        raise
 
 
-def update_asset(db: Session, asset_id: int, asset: AssetUpdate):
+def update_asset(
+    db: Session,
+    asset_id: int,
+    asset: AssetUpdate
+):
     db_asset = get_asset_by_id(db, asset_id)
 
     if not db_asset:
         return None
 
-    update_data = asset.model_dump(exclude_unset=True)
+    update_data = asset.model_dump(
+        exclude_unset=True
+    )
 
     if "pemilik_id" in update_data:
         validate_person_reference(
-            db, update_data["pemilik_id"], "Pemilik aset"
+            db,
+            update_data["pemilik_id"],
+            "Pemilik aset"
         )
+
     if "pengelola_id" in update_data:
         validate_person_reference(
-            db, update_data["pengelola_id"], "Pengelola aset"
+            db,
+            update_data["pengelola_id"],
+            "Pengelola aset"
         )
 
-    for key, value in update_data.items():
-        setattr(db_asset, key, value)
+    try:
+        for key, value in update_data.items():
+            setattr(db_asset, key, value)
 
-    db.commit()
-    db.refresh(db_asset)
+        db.commit()
+        db.refresh(db_asset)
 
-    return db_asset
+        return db_asset
+
+    except IntegrityError as error:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Perubahan aset melanggar batasan "
+                "integritas database"
+            )
+        ) from error
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 def delete_asset(db: Session, asset_id: int):
@@ -83,7 +137,23 @@ def delete_asset(db: Session, asset_id: int):
     if not db_asset:
         return None
 
-    db.delete(db_asset)
-    db.commit()
+    try:
+        db.delete(db_asset)
+        db.commit()
 
-    return db_asset
+        return db_asset
+
+    except IntegrityError as error:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Aset tidak dapat dihapus karena "
+                "masih memiliki keterkaitan dengan data lain"
+            )
+        ) from error
+
+    except Exception:
+        db.rollback()
+        raise
