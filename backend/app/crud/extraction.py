@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from app.models.extraction import ExtractionDraft
 from app.models.person import Person
 from app.models.asset import Asset
+from app.crud.person import creates_cycle
 
 from app.schemas.extraction import (
     ExtractionDraftCreate,
@@ -639,6 +640,23 @@ def approve_extraction_draft(db: Session, draft_id: int):
             result,
             person_objects
         )
+
+        # Validasi siklus hubungan keluarga
+        # Dijalankan setelah seluruh relasi dipasang
+        for person in person_objects.values():
+            if creates_cycle(
+                db,
+                person.id,
+                person.ibu_id,
+                person.ayah_id
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Hubungan keluarga {person.nama} "
+                        "menyebabkan siklus dalam silsilah keluarga"
+                    )
+                )
 
         # Simpan harta
         save_asset_data(
