@@ -143,3 +143,140 @@ def test_retrieve_rejects_invalid_top_k(top_k):
             top_k=top_k,
             collection=collection,
         )
+
+
+def test_retrieve_includes_adjacent_chunks(monkeypatch):
+    collection = FakeCollection(
+        count=3,
+        results={
+            "ids": [["chunk-002"]],
+            "documents": [["Isi chunk kedua."]],
+            "metadatas": [[
+                {
+                    "source_code": "T1-01",
+                    "source_filename": "T1-01.pdf",
+                    "chunk_index": 2,
+                    "page_number": 4,
+                }
+            ]],
+            "distances": [[0.15]],
+        },
+    )
+
+    collection.get = lambda **kwargs: {
+        "ids": ["chunk-001", "chunk-002", "chunk-003"],
+        "documents": [
+            "Isi chunk pertama.",
+            "Isi chunk kedua.",
+            "Isi chunk ketiga.",
+        ],
+        "metadatas": [
+            {
+                "source_code": "T1-01",
+                "source_filename": "T1-01.pdf",
+                "chunk_index": 1,
+                "page_number": 4,
+            },
+            {
+                "source_code": "T1-01",
+                "source_filename": "T1-01.pdf",
+                "chunk_index": 2,
+                "page_number": 4,
+            },
+            {
+                "source_code": "T1-01",
+                "source_filename": "T1-01.pdf",
+                "chunk_index": 3,
+                "page_number": 4,
+            },
+        ],
+    }
+
+    monkeypatch.setattr(
+        retrieval,
+        "embed_query",
+        lambda *args, **kwargs: ([0.1] * 768, 768),
+    )
+
+    results = retrieval.retrieve_relevant_chunks(
+        "Apa peran mamak?",
+        collection=collection,
+    )
+
+    assert [item["chunk_id"] for item in results] == [
+        "chunk-001",
+        "chunk-002",
+        "chunk-003",
+    ]
+
+
+def test_retrieve_includes_adjacent_chunks_across_pages(monkeypatch):
+    collection = FakeCollection(
+        count=3,
+        results={
+            "ids": [["chunk-020"]],
+            "documents": [["Mamak berfungsi membimbing kemenakan."]],
+            "metadatas": [[
+                {
+                    "source_code": "T1-01",
+                    "source_filename": "T1-01.pdf",
+                    "chunk_index": 20,
+                    "page_number": 4,
+                }
+            ]],
+            "distances": [[0.15]],
+        },
+    )
+
+    collection.get = lambda **kwargs: {
+        "ids": ["chunk-019", "chunk-020", "chunk-021"],
+        "documents": [
+            "Isi chunk sebelumnya.",
+            "Mamak berfungsi membimbing kemenakan.",
+            "Penengah ketika terjadi perkara antara kaumnya.",
+        ],
+        "metadatas": [
+            {
+                "source_code": "T1-01",
+                "source_filename": "T1-01.pdf",
+                "chunk_index": 19,
+                "page_number": 4,
+            },
+            {
+                "source_code": "T1-01",
+                "source_filename": "T1-01.pdf",
+                "chunk_index": 20,
+                "page_number": 4,
+            },
+            {
+                "source_code": "T1-01",
+                "source_filename": "T1-01.pdf",
+                "chunk_index": 21,
+                "page_number": 5,
+            },
+        ],
+    }
+
+    monkeypatch.setattr(
+        retrieval,
+        "embed_query",
+        lambda *args, **kwargs: ([0.1] * 768, 768),
+    )
+
+    results = retrieval.retrieve_relevant_chunks(
+        "Apa peran mamak?",
+        collection=collection,
+    )
+
+    assert [item["chunk_id"] for item in results] == [
+        "chunk-019",
+        "chunk-020",
+        "chunk-021",
+    ]
+
+    assert results[0]["metadata"]["page_number"] == 4
+    assert results[2]["metadata"]["page_number"] == 5
+
+    assert len(results) == len(
+        set(item["chunk_id"] for item in results)
+    )
