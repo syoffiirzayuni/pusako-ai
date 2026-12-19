@@ -3,6 +3,12 @@ from fastapi import FastAPI, HTTPException
 from app.schemas import ExtractionRequest, ExtractionResponse
 from app.services.extraction import extract_story
 
+from app.schemas_ranji import (
+    RanjiExtractionRequest,
+    RanjiExtractionResponse
+)
+from app.services.ranji import build_ranji
+
 
 app = FastAPI(
     title="PUSAKO.AI - AI Service",
@@ -34,6 +40,21 @@ def health_check():
 def extraction(request: ExtractionRequest):
     try:
         result = extract_story(request.story)
+        return result
+
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=503,
+            detail=str(error)
+        )
+
+@app.post(
+    "/api/v1/ranji",
+    response_model=RanjiExtractionResponse
+)
+def create_ranji(request: RanjiExtractionRequest):
+    try:
+        result = build_ranji(request.story)
         return result
 
     except RuntimeError as error:
