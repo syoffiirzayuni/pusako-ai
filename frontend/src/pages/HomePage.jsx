@@ -6,7 +6,7 @@ import FeatureCard from '../components/ui/FeatureCard'
 import { homeFeatures, inheritanceTypes } from '../data/homeContent'
 
 const bundoGreetings = [
-  'Apo kaba? Selamat datang di Pusako.AI!',
+  'Salamaik Datang Dunsanak Pusako.Ai!',
   'Mari kito rawat pusako jo adat basandi syarak.',
   'Alah siap menyusun ranji keluarga?',
 ]

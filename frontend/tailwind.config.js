@@ -10,7 +10,8 @@ export default {
         gold: '#d2b16d',
       },
       fontFamily: {
-        display: ['Georgia', 'Times New Roman', 'serif'],
+        display: ['"Playfair Display"', 'Georgia', 'serif'],
+        sans: ['Lato', 'Arial', 'sans-serif'],
       },
     },
   },
