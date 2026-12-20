@@ -31,14 +31,18 @@ class PersonCreate(BaseModel):
     @field_validator("jenis_kelamin")
     @classmethod
     def validate_jenis_kelamin(cls, value):
-        value = value.strip().capitalize()
+        cleaned = value.strip()
+        if cleaned.casefold() == "tidak_diketahui":
+            return "tidak_diketahui"
 
-        if value not in ["Laki-laki", "Perempuan"]:
+        normalized = cleaned.capitalize()
+
+        if normalized not in ["Laki-laki", "Perempuan"]:
             raise ValueError(
-                "Jenis kelamin harus Laki-laki atau Perempuan"
+                "Jenis kelamin harus Laki-laki, Perempuan, atau tidak_diketahui"
             )
 
-        return value
+        return normalized
 
     @field_validator("tanggal_lahir")
     @classmethod
@@ -76,14 +80,18 @@ class PersonUpdate(BaseModel):
         if value is None:
             return value
 
-        value = value.strip().capitalize()
+        cleaned = value.strip()
+        if cleaned.casefold() == "tidak_diketahui":
+            return "tidak_diketahui"
 
-        if value not in ["Laki-laki", "Perempuan"]:
+        normalized = cleaned.capitalize()
+
+        if normalized not in ["Laki-laki", "Perempuan"]:
             raise ValueError(
-                "Jenis kelamin harus Laki-laki atau Perempuan"
+                "Jenis kelamin harus Laki-laki, Perempuan, atau tidak_diketahui"
             )
 
-        return value
+        return normalized
 
     @field_validator("tanggal_lahir")
     @classmethod

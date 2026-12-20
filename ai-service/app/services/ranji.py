@@ -35,12 +35,14 @@ def detect_explicit_gender(name: str, story: str) -> str:
         rf"\b{escaped_name}\s+adalah\s+(?:seorang\s+)?laki-laki\b",
         rf"\b{escaped_name}\s+adalah\s+saudara\s+laki-laki\b",
         rf"\b{escaped_name}\s+merupakan\s+(?:seorang\s+)?laki-laki\b",
+        rf"\b{escaped_name}\s+(?:adalah|merupakan)\s+(?:seorang\s+)?(?:kakek|ayah|bapak|paman|mamak|om|suami|pria)\b",
     ]
 
     female_patterns = [
         rf"\b{escaped_name}\s+adalah\s+(?:seorang\s+)?perempuan\b",
         rf"\b{escaped_name}\s+adalah\s+saudara\s+perempuan\b",
         rf"\b{escaped_name}\s+merupakan\s+(?:seorang\s+)?perempuan\b",
+        rf"\b{escaped_name}\s+(?:adalah|merupakan)\s+(?:seorang\s+)?(?:nenek|ibu|bibi|tante|istri|wanita)\b",
     ]
 
     for pattern in male_patterns:
@@ -58,6 +60,10 @@ def detect_explicit_gender(name: str, story: str) -> str:
         "bibi",
         "tante",
         "istri",
+        "anak perempuan",
+        "saudara perempuan",
+        "kakak perempuan",
+        "adik perempuan",
         "perempuan",
         "wanita",
     ]
@@ -67,19 +73,24 @@ def detect_explicit_gender(name: str, story: str) -> str:
         "ayah",
         "bapak",
         "paman",
+        "mamak",
         "om",
         "suami",
+        "anak laki-laki",
+        "saudara laki-laki",
+        "kakak laki-laki",
+        "adik laki-laki",
         "laki-laki",
         "pria",
     ]
 
     for word in female_kinship:
-        pattern = rf"\b{word}\s+(?:saya\s+)?(?:bernama\s+)?{escaped_name}\b"
+        pattern = rf"\b{word}(?:nya)?\s+(?:(?:saya|kami)\s+)?(?:bernama\s+)?{escaped_name}\b"
         if re.search(pattern, story, re.IGNORECASE):
             return "perempuan"
 
     for word in male_kinship:
-        pattern = rf"\b{word}\s+(?:saya\s+)?(?:bernama\s+)?{escaped_name}\b"
+        pattern = rf"\b{word}(?:nya)?\s+(?:(?:saya|kami)\s+)?(?:bernama\s+)?{escaped_name}\b"
         if re.search(pattern, story, re.IGNORECASE):
             return "laki-laki"
 
@@ -90,7 +101,33 @@ def detect_explicit_gender(name: str, story: str) -> str:
 # 2. NORMALISASI HUBUNGAN KELUARGA
 # =========================================================
 
-def normalize_relationships(relationships):
+_SIBLING_LABELS = {
+    "saudara",
+    "saudara_laki_laki",
+    "saudara laki-laki",
+    "saudara_laki-laki",
+    "saudara_perempuan",
+    "saudara perempuan",
+    "saudara kandung",
+    "kakak",
+    "adik",
+}
+
+
+def _should_swap_parent_child(person_1: str, person_2: str, evidence: str) -> bool:
+    if not evidence:
+        return False
+    p1 = re.escape(person_1.strip())
+    p2 = re.escape(person_2.strip())
+    reversed_patterns = [
+        rf"\b{p1}\s+(?:adalah|merupakan)\s+anak\s+(?:dari\s+)?{p2}\b",
+        rf"\b{p1}\s*,\s*anak\s+(?:dari\s+)?{p2}\b",
+        rf"\b{p2}\s+(?:adalah|merupakan)\s+(?:ibu|ayah|bapak|orang\s*tua)\s+(?:dari\s+)?{p1}\b",
+    ]
+    return any(re.search(pattern, evidence, re.IGNORECASE) for pattern in reversed_patterns)
+
+
+def normalize_relationships(relationships, known_people_keys=None):
     parent_labels = {
         "anak",
         "orang_tua",
@@ -106,15 +143,26 @@ def normalize_relationships(relationships):
 
     normalized = []
     seen_parent_pairs = set()
+    seen_sibling_pairs = set()
+    seen_cousin_pairs = set()
+    seen_exact = set()
 
     # Prioritaskan relasi anak agar relasi terbalik
     # tidak menggantikan relasi yang sudah benar.
-    sorted_relationships = sorted(
-        relationships,
-        key=lambda relation: (
-            relation.relationship.strip().lower() != "anak"
-        )
-    )
+    # Untuk saudara, prioritaskan label yang spesifik gender.
+    def _sort_key(relation):
+        rel = relation.relationship.strip().lower()
+        if rel == "anak":
+            return 0
+        if rel in parent_labels:
+            return 1
+        if rel in {"saudara_laki_laki", "saudara_perempuan"}:
+            return 2
+        if rel in _SIBLING_LABELS:
+            return 3
+        return 4
+
+    sorted_relationships = sorted(relationships, key=_sort_key)
 
     for relation in sorted_relationships:
         person_1 = relation.person_1.strip()
@@ -127,7 +175,17 @@ def normalize_relationships(relationships):
         if person_1.casefold() == person_2.casefold():
             continue
 
+        if known_people_keys is not None:
+            if (
+                person_1.casefold() not in known_people_keys
+                or person_2.casefold() not in known_people_keys
+            ):
+                continue
+
         if relationship in parent_labels:
+            if _should_swap_parent_child(person_1, person_2, relation.evidence):
+                person_1, person_2 = person_2, person_1
+
             pair = frozenset({
                 person_1.casefold(),
                 person_2.casefold(),
@@ -138,10 +196,45 @@ def normalize_relationships(relationships):
 
             seen_parent_pairs.add(pair)
             relationship = "anak"
+        elif relationship in _SIBLING_LABELS:
+            pair = frozenset({
+                person_1.casefold(),
+                person_2.casefold(),
+            })
+            if pair in seen_sibling_pairs:
+                continue
+            seen_sibling_pairs.add(pair)
+            if relationship in {"saudara laki-laki", "saudara_laki-laki", "saudara_laki_laki"}:
+                relationship = "saudara_laki_laki"
+            elif relationship in {"saudara perempuan", "saudara_perempuan"}:
+                relationship = "saudara_perempuan"
+            else:
+                relationship = "saudara"
+        elif relationship in {"mamak", "paman", "om"}:
+            relationship = "paman"
+        elif relationship in {"bibi", "tante"}:
+            relationship = "bibi"
+        elif relationship == "sepupu":
+            pair = frozenset({
+                person_1.casefold(),
+                person_2.casefold(),
+            })
+            if pair in seen_cousin_pairs:
+                continue
+            seen_cousin_pairs.add(pair)
+
+        exact_key = (person_1.casefold(), person_2.casefold(), relationship)
+        if exact_key in seen_exact:
+            continue
+        seen_exact.add(exact_key)
 
         normalized.append(
             relation.model_copy(
-                update={"relationship": relationship}
+                update={
+                    "person_1": person_1,
+                    "person_2": person_2,
+                    "relationship": relationship,
+                }
             )
         )
 
@@ -159,33 +252,46 @@ def detect_direct_user_relationship(name: str, story: str):
         "Pengguna": [
             rf"(?:^|[.!?]\s*)nama saya\s+{escaped_name}(?=$|[\s,.!?;:])",
             rf"(?:^|[.!?]\s*)saya bernama\s+{escaped_name}(?=$|[\s,.!?;:])",
+            rf"(?:^|[.!?]\s*)saya\s+{escaped_name}(?=$|[,.;!?])",
         ],
         "ibu": [
-            rf"\bibu saya bernama\s+{escaped_name}\b",
+            rf"\bibu saya\s+(?:bernama\s+)?{escaped_name}\b",
             rf"\b{escaped_name}\s+adalah ibu saya\b",
         ],
         "ayah": [
-            rf"\bayah saya bernama\s+{escaped_name}\b",
+            rf"\bayah saya\s+(?:bernama\s+)?{escaped_name}\b",
             rf"\b{escaped_name}\s+adalah ayah saya\b",
         ],
         "nenek": [
-            rf"\bnenek saya bernama\s+{escaped_name}\b",
+            rf"\bnenek saya\s+(?:bernama\s+)?{escaped_name}\b",
             rf"\b{escaped_name}\s+adalah nenek saya\b",
         ],
         "kakek": [
-            rf"\bkakek saya bernama\s+{escaped_name}\b",
+            rf"\bkakek saya\s+(?:bernama\s+)?{escaped_name}\b",
             rf"\b{escaped_name}\s+adalah kakek saya\b",
         ],
+        "paman": [
+            rf"\b(?:paman|mamak) saya\s+(?:bernama\s+)?{escaped_name}\b",
+            rf"\b{escaped_name}\s+adalah (?:paman|mamak) saya\b",
+        ],
+        "bibi": [
+            rf"\b(?:bibi|tante) saya\s+(?:bernama\s+)?{escaped_name}\b",
+            rf"\b{escaped_name}\s+adalah (?:bibi|tante) saya\b",
+        ],
+        "sepupu": [
+            rf"\bsepupu saya\s+(?:bernama\s+)?{escaped_name}\b",
+            rf"\b{escaped_name}\s+adalah sepupu saya\b",
+        ],
         "anak": [
-            rf"\banak saya bernama\s+{escaped_name}\b",
+            rf"\banak saya\s+(?:bernama\s+)?{escaped_name}\b",
             rf"\b{escaped_name}\s+adalah anak saya\b",
         ],
         "suami": [
-            rf"\bsuami saya bernama\s+{escaped_name}\b",
+            rf"\bsuami saya\s+(?:bernama\s+)?{escaped_name}\b",
             rf"\b{escaped_name}\s+adalah suami saya\b",
         ],
         "istri": [
-            rf"\bistri saya bernama\s+{escaped_name}\b",
+            rf"\bistri saya\s+(?:bernama\s+)?{escaped_name}\b",
             rf"\b{escaped_name}\s+adalah istri saya\b",
         ],
     }
@@ -212,23 +318,38 @@ def derive_family_information(result, story):
 
     parents = {}
     children = {}
+    explicit_siblings = {}
 
-    # Ambil hubungan orang tua -> anak.
-    for relation in result.relationships:
-        if relation.relationship.strip().lower() != "anak":
-            continue
-
-        parent_key = relation.person_1.strip().casefold()
-        child_key = relation.person_2.strip().casefold()
-
-        if parent_key not in people_by_name:
-            continue
-
-        if child_key not in people_by_name:
-            continue
-
+    def _add_parent_child(parent_key: str, child_key: str):
+        if parent_key == child_key:
+            return
+        if parent_key not in people_by_name or child_key not in people_by_name:
+            return
         parents.setdefault(child_key, set()).add(parent_key)
         children.setdefault(parent_key, set()).add(child_key)
+
+    # Ambil hubungan orang tua -> anak serta saudara eksplisit.
+    for relation in result.relationships:
+        rel_type = relation.relationship.strip().lower()
+        p1_key = relation.person_1.strip().casefold()
+        p2_key = relation.person_2.strip().casefold()
+
+        if p1_key not in people_by_name or p2_key not in people_by_name:
+            continue
+
+        if rel_type == "anak":
+            _add_parent_child(p1_key, p2_key)
+        elif rel_type in {"saudara", "saudara_laki_laki", "saudara_perempuan"}:
+            explicit_siblings.setdefault(p1_key, set()).add(p2_key)
+            explicit_siblings.setdefault(p2_key, set()).add(p1_key)
+
+    # Sertakan juga mother_name dan father_name yang sudah terisi.
+    for person in people:
+        child_key = person.name.strip().casefold()
+        if person.mother_name:
+            _add_parent_child(person.mother_name.strip().casefold(), child_key)
+        if person.father_name:
+            _add_parent_child(person.father_name.strip().casefold(), child_key)
 
     # Hubungan langsung dengan pencerita.
     user_relationships = {}
@@ -244,46 +365,81 @@ def derive_family_information(result, story):
         if direct_relationship:
             user_relationships[name_key] = direct_relationship
 
-    # Identifikasi ibu pencerita.
+    # Identifikasi ibu dan ayah pencerita.
     mother_keys = {
         key
         for key, relationship in user_relationships.items()
         if relationship == "ibu"
     }
+    father_keys = {
+        key
+        for key, relationship in user_relationships.items()
+        if relationship == "ayah"
+    }
+    user_keys = {
+        key
+        for key, relationship in user_relationships.items()
+        if relationship == "Pengguna"
+    }
 
-    # Kelompokkan saudara berdasarkan orang tua yang sama.
-    sibling_groups = {}
+    # Bangun peta saudara dari orang tua yang sama DAN relasi saudara eksplisit.
+    siblings_of = {key: set() for key in people_by_name}
+    for parent_key, child_keys in children.items():
+        for c1 in child_keys:
+            for c2 in child_keys:
+                if c1 != c2:
+                    siblings_of[c1].add(c2)
+    for key, sibs in explicit_siblings.items():
+        siblings_of.setdefault(key, set()).update(sibs)
 
-    for child_key, parent_keys in parents.items():
-        for parent_key in parent_keys:
-            sibling_groups.setdefault(parent_key, set()).add(child_key)
-
-    # Identifikasi paman atau bibi dari saudara ibu.
-    for parent_key, sibling_keys in sibling_groups.items():
-        for mother_key in mother_keys:
-            if mother_key not in sibling_keys:
+    # Identifikasi saudara pengguna dari orang tua yang sama.
+    for parent_key in mother_keys | father_keys:
+        for child_key in children.get(parent_key, set()):
+            if child_key in user_keys or child_key in user_relationships:
                 continue
+            child = people_by_name.get(child_key)
+            if child is None:
+                continue
+            if child.gender == "laki-laki":
+                user_relationships[child_key] = "saudara laki-laki"
+            elif child.gender == "perempuan":
+                user_relationships[child_key] = "saudara perempuan"
+            else:
+                user_relationships[child_key] = "saudara"
 
-            for sibling_key in sibling_keys:
-                if sibling_key == mother_key:
-                    continue
-
+    # Identifikasi paman atau bibi dari saudara ibu / ayah.
+    for parent_keys, fallback_label in (
+        (mother_keys, "saudara ibu"),
+        (father_keys, "saudara ayah"),
+    ):
+        for parent_key in parent_keys:
+            for sibling_key in siblings_of.get(parent_key, set()):
                 if sibling_key in user_relationships:
                     continue
 
                 sibling = people_by_name.get(sibling_key)
-
                 if sibling is None:
                     continue
 
                 if sibling.gender == "laki-laki":
                     user_relationships[sibling_key] = "paman"
-
                 elif sibling.gender == "perempuan":
                     user_relationships[sibling_key] = "bibi"
-
                 else:
-                    user_relationships[sibling_key] = "saudara ibu"
+                    user_relationships[sibling_key] = fallback_label
+
+    # Identifikasi nenek / kakek dari orang tua ibu (jika belum diketahui).
+    for mother_key in mother_keys:
+        for grandparent_key in parents.get(mother_key, set()):
+            if grandparent_key in user_relationships:
+                continue
+            grandparent = people_by_name.get(grandparent_key)
+            if grandparent is None:
+                continue
+            if grandparent.gender == "perempuan":
+                user_relationships[grandparent_key] = "nenek"
+            elif grandparent.gender == "laki-laki":
+                user_relationships[grandparent_key] = "kakek"
 
     # Anak dari paman atau bibi adalah sepupu.
     for parent_key, child_keys in children.items():
@@ -385,7 +541,7 @@ def _relationship_is_already_explicit(question, result, story: str) -> bool:
     return False
 
 
-def filter_clarification_questions(result, story: str):
+def filter_clarification_questions(result, story: str = ""):
     if not result.uncertain_points:
         result.clarification_questions = []
         return result
@@ -562,8 +718,13 @@ def validate_and_correct(result, story: str):
 
     result.people = unique_people
 
+    known_people_keys = {
+        person.name.strip().casefold()
+        for person in unique_people
+    }
     result.relationships = normalize_relationships(
-        result.relationships
+        result.relationships,
+        known_people_keys=known_people_keys,
     )
 
     result = derive_family_information(result, story)

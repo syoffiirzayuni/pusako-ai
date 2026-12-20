@@ -1,5 +1,7 @@
 
-from fastapi import APIRouter, Depends
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -13,9 +15,12 @@ router = APIRouter(
 
 
 @router.get("/tree")
-def get_tree(db: Session = Depends(get_db)):
+def get_tree(
+    story_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db)
+):
     return {
         "success": True,
         "message": "Data ranji berhasil diambil",
-        "data": get_ranji_tree(db)
+        "data": get_ranji_tree(db, story_id=story_id)
     }

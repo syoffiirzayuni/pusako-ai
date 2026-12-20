@@ -12,7 +12,7 @@ AI_SERVICE_URL = os.getenv(
     "http://127.0.0.1:8081",
 ).rstrip("/")
 AI_SERVICE_TIMEOUT_SECONDS = float(
-    os.getenv("AI_SERVICE_TIMEOUT_SECONDS", "620")
+    os.getenv("AI_SERVICE_TIMEOUT_SECONDS", "120")
 )
 
 

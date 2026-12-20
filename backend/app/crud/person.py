@@ -6,10 +6,17 @@ from app.models.person import Person
 from app.models.asset import Asset
 from app.models.family_relationship import FamilyRelationship
 from app.schemas.person import PersonCreate, PersonUpdate
+from app.services.story_session import get_story_session
 
 
-def get_all_persons(db: Session):
-    return db.query(Person).all()
+def get_all_persons(db: Session, story_id: int | None = None):
+    query = db.query(Person)
+    if story_id is not None:
+        person_ids = get_story_session(db, story_id)["person_ids"]
+        if not person_ids:
+            return []
+        query = query.filter(Person.id.in_(person_ids))
+    return query.all()
 
 
 def get_person_by_id(db: Session, person_id: int):
@@ -51,12 +58,14 @@ def creates_cycle(
     db: Session,
     person_id: int,
     ibu_id: int | None,
-    ayah_id: int | None
+    ayah_id: int | None,
+    parent_map: dict[int, list[int | None]] | None = None,
 ):
-    parent_map = {
-        person.id: [person.ibu_id, person.ayah_id]
-        for person in db.query(Person).all()
-    }
+    if parent_map is None:
+        parent_map = {
+            person.id: [person.ibu_id, person.ayah_id]
+            for person in db.query(Person).all()
+        }
 
     stack = [ibu_id, ayah_id]
     visited = set()

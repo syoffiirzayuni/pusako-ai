@@ -127,14 +127,18 @@ class ExtractedPerson(BaseModel):
         if value is None:
             return value
 
-        value = value.strip().capitalize()
+        cleaned = value.strip()
+        if cleaned.casefold() == "tidak_diketahui":
+            return "tidak_diketahui"
 
-        if value not in ["Laki-laki", "Perempuan"]:
+        normalized = cleaned.capitalize()
+
+        if normalized not in ["Laki-laki", "Perempuan"]:
             raise ValueError(
-                "Jenis kelamin harus Laki-laki atau Perempuan"
+                "Jenis kelamin harus Laki-laki, Perempuan, atau tidak_diketahui"
             )
 
-        return value
+        return normalized
 
 
 # =====================================
@@ -226,12 +230,16 @@ class PersonMappingItem(BaseModel):
         if value is None:
             return value
 
-        value = value.strip().capitalize()
-        if value not in ["Laki-laki", "Perempuan"]:
+        cleaned = value.strip()
+        if cleaned.casefold() == "tidak_diketahui":
+            return "tidak_diketahui"
+
+        normalized = cleaned.capitalize()
+        if normalized not in ["Laki-laki", "Perempuan"]:
             raise ValueError(
-                "Jenis kelamin harus Laki-laki atau Perempuan"
+                "Jenis kelamin harus Laki-laki, Perempuan, atau tidak_diketahui"
             )
-        return value
+        return normalized
 
     @field_validator("person_id")
     @classmethod

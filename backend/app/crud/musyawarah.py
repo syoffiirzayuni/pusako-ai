@@ -3,14 +3,18 @@ from sqlalchemy.orm import Session
 
 from app.models.musyawarah import Musyawarah
 from app.schemas.musyawarah import MusyawarahCreate, MusyawarahUpdate
+from app.services.story_session import musyawarah_matches_story
 
 
-def get_all_musyawarah(db: Session):
-    return (
+def get_all_musyawarah(db: Session, story_id: int | None = None):
+    rows = (
         db.query(Musyawarah)
         .order_by(Musyawarah.id.desc())
         .all()
     )
+    if story_id is not None:
+        return [row for row in rows if musyawarah_matches_story(row, story_id)]
+    return rows
 
 
 def get_musyawarah_by_id(db: Session, musyawarah_id: int):

@@ -2,10 +2,17 @@
 from sqlalchemy.orm import Session
 
 from app.models.person import Person
+from app.services.story_session import get_story_session
 
 
-def get_ranji_tree(db: Session):
-    persons = db.query(Person).order_by(Person.id).all()
+def get_ranji_tree(db: Session, story_id: int | None = None):
+    query = db.query(Person).order_by(Person.id)
+    if story_id is not None:
+        person_ids = get_story_session(db, story_id)["person_ids"]
+        if not person_ids:
+            return []
+        query = query.filter(Person.id.in_(person_ids))
+    persons = query.all()
 
     # Menyimpan anggota keluarga berdasarkan ID.
     person_map = {

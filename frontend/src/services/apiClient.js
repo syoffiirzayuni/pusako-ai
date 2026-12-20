@@ -27,24 +27,54 @@ function formatApiError(response, payload) {
   return `Permintaan API gagal (${response.status} ${response.statusText})${message ? `: ${message}` : '.'}`
 }
 
+const DEFAULT_TIMEOUT_MS = 120000
+
 export async function apiRequest(path, options = {}) {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: externalSignal, ...fetchOptions } = options
+  const controller = new AbortController()
+  let timedOut = false
+  const timeoutId = timeoutMs > 0
+    ? window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
+    : null
+
+  const abortFromExternal = () => controller.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort()
+    } else {
+      externalSignal.addEventListener('abort', abortFromExternal, { once: true })
+    }
+  }
+
   let response
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
+      ...fetchOptions,
+      signal: controller.signal,
       headers: {
         Accept: 'application/json',
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...options.headers,
+        ...(fetchOptions.body ? { 'Content-Type': 'application/json' } : {}),
+        ...fetchOptions.headers,
       },
     })
   } catch (error) {
+    if (timedOut) {
+      throw new Error(
+        `Permintaan ke backend melewati batas waktu (${Math.round(timeoutMs / 1000)} detik). Periksa apakah layanan backend dan AI Service (Ollama) berjalan normal.`,
+      )
+    }
     if (error instanceof TypeError) {
       throw new Error(
         `Backend tidak dapat dihubungi di ${API_BASE_URL}. Pastikan FastAPI aktif dan alamat/CORS telah dikonfigurasi.`,
       )
     }
     throw error
+  } finally {
+    if (timeoutId !== null) window.clearTimeout(timeoutId)
+    if (externalSignal) externalSignal.removeEventListener('abort', abortFromExternal)
   }
 
   if (!response.ok) {

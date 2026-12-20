@@ -9,10 +9,25 @@ from app.schemas.family_relationship import (
     FamilyRelationshipCreate,
     FamilyRelationshipUpdate
 )
+from app.services.story_session import get_story_session
 
 
-def get_all_family_relationships(db: Session):
-    return db.query(FamilyRelationship).all()
+def get_all_family_relationships(db: Session, story_id: int | None = None):
+    query = db.query(FamilyRelationship)
+    if story_id is not None:
+        session_meta = get_story_session(db, story_id)
+        rel_ids = session_meta["relationship_ids"]
+        person_ids = session_meta["person_ids"]
+        if not rel_ids and not person_ids:
+            return []
+        if rel_ids:
+            query = query.filter(FamilyRelationship.id.in_(rel_ids))
+        else:
+            query = query.filter(
+                FamilyRelationship.person_1_id.in_(person_ids)
+                & FamilyRelationship.person_2_id.in_(person_ids)
+            )
+    return query.all()
 
 
 def get_family_relationship_by_id(

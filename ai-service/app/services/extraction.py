@@ -19,6 +19,10 @@ OLLAMA_MODEL = os.getenv(
     "qwen3:4b"
 )
 
+OLLAMA_TIMEOUT_SECONDS = float(
+    os.getenv("OLLAMA_TIMEOUT_SECONDS", "300")
+)
+
 
 def extract_story(story: str) -> ExtractionResponse:
     """
@@ -53,7 +57,7 @@ def extract_story(story: str) -> ExtractionResponse:
         response = requests.post(
             url,
             json=payload,
-            timeout=300
+            timeout=OLLAMA_TIMEOUT_SECONDS
         )
 
         response.raise_for_status()

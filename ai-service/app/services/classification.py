@@ -28,7 +28,7 @@ load_dotenv()
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:4b")
 CLASSIFICATION_TOP_K = 5
-OLLAMA_TIMEOUT = 300
+OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "300"))
 
 SOURCE_SCOPE_PATH = (
     Path(__file__).resolve().parents[2]

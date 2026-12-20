@@ -35,54 +35,74 @@ PRINSIP WAJIB:
 
 ATURAN EKSTRAKSI ASET:
 
-1. Masukkan setiap aset yang benar-benar disebutkan dalam cerita
+1. Masukkan setiap aset yang disebut secara eksplisit dalam cerita
+   (termasuk sawah, rumah gadang, tanah pusaka, dan harta pusaka)
    ke dalam array assets; jangan melewatkan aset yang eksplisit.
-2. Pertahankan nama atau uraian aset sesuai cerita.
+2. Pertahankan nama atau uraian aset sesuai cerita. Jangan menetapkan
+   jenis atau status adat yang tidak disebutkan.
 3. Isi asset_type hanya jika jenis aset disebutkan dengan jelas;
    jika tidak, gunakan null.
-4. Evidence harus berupa kutipan yang mendukung aset tersebut.
-5. Jangan menebak klasifikasi pusako, pemilik, atau asal-usul.
+4. Isi reported_owner hanya jika cerita secara jelas menyebut
+   siapa pemiliknya. Jangan menyimpulkan pemilik dari pihak yang
+   mengelola aset, hubungan keluarga, atau istilah "pusako".
+5. Evidence aset wajib berupa kutipan persis dari cerita yang
+   menyebut aset. Jika pemilik disebut, pilih kutipan yang juga
+   mendukung kepemilikan tersebut.
 6. Jika cerita tidak menyebut aset, kembalikan assets sebagai [].
+
+Contoh aset:
+- "Sawah itu milik Siti" -> aset sawah, pemilik Siti, evidence "Sawah itu milik Siti".
+- "Siti mengelola sawah pusako" -> aset sawah pusako, pemilik null, evidence "Siti mengelola sawah pusako".
+- "Kami memiliki harta pusaka" -> aset harta pusaka, pemilik "kami" hanya jika eksplisit tanpa menebak nama orang tertentu.
 
 ATURAN ARAH HUBUNGAN:
 
-Sangat penting: person_1 dan person_2 harus konsisten.
+Sangat penting: person_1 dan person_2 harus konsisten dan tidak boleh terbalik atau duplikat.
 
-Gunakan aturan berikut:
+Gunakan nilai relationship berikut secara konsisten:
 
-A. Hubungan orang tua dan anak:
-   - person_1 = orang tua
+A. Hubungan orang tua dan anak ("anak"):
+   - person_1 = orang tua (ibu, ayah, atau nenek/kakek terhadap anaknya)
    - person_2 = anak
    - relationship = "anak"
 
+   Contoh BENAR:
+   "Siti Rahmah adalah ibu dari Nuraini."
+   -> person_1: "Siti Rahmah", person_2: "Nuraini", relationship: "anak"
+   "Budi adalah anak dari Siti Rahmah."
+   -> person_1: "Siti Rahmah", person_2: "Budi", relationship: "anak"
+
+   Contoh SALAH (JANGAN DILAKUKAN):
+   "Budi adalah anak dari Siti Rahmah."
+   -> person_1: "Budi", person_2: "Siti Rahmah", relationship: "anak"
+
+B. Hubungan saudara:
+   - Jika saudara laki-laki: relationship = "saudara_laki_laki"
+     (person_1 = laki-laki yang menjadi saudara, person_2 = saudaranya)
+   - Jika saudara perempuan: relationship = "saudara_perempuan"
+     (person_1 = perempuan yang menjadi saudara, person_2 = saudaranya)
+   - Jika gender saudara belum jelas: relationship = "saudara"
+
    Contoh:
-   Siti Rahmah adalah ibu dari Nuraini.
+   "Idris adalah saudara laki-laki Nuraini."
+   -> person_1: "Idris", person_2: "Nuraini", relationship: "saudara_laki_laki"
 
-   person_1: Siti Rahmah
-   person_2: Nuraini
-   relationship: anak
+C. Hubungan paman / mamak / bibi / sepupu:
+   - Jika paman atau mamak disebut secara eksplisit:
+     - Di adat Minangkabau, "mamak" adalah saudara laki-laki dari ibu (gender: "laki-laki").
+     - Gunakan relationship = "paman" (person_1 = paman/mamak, person_2 = keponakan).
+   - Jika bibi atau tante disebut secara eksplisit:
+     - Gunakan relationship = "bibi" (person_1 = bibi/tante, person_2 = keponakan, gender: "perempuan").
+   - Jika sepupu disebut secara eksplisit:
+     - Gunakan relationship = "sepupu".
 
-B. Hubungan saudara laki-laki:
-   - person_1 = laki-laki yang menjadi saudara
-   - person_2 = orang yang menjadi saudaranya
-   - relationship = "saudara_laki_laki"
+D. Jangan membuat dua relasi yang sama untuk pasangan yang sama
+   (baik dengan membalik posisi person_1 dan person_2 maupun menulis dua kali).
 
-   Contoh:
-   Idris adalah saudara laki-laki Nuraini.
+E. Jangan mengarang hubungan yang tidak disebutkan atau tidak dapat
+   disimpulkan secara langsung dari cerita.
 
-   person_1: Idris
-   person_2: Nuraini
-   relationship: saudara_laki_laki
-
-C. Hubungan saudara perempuan:
-   - person_1 = perempuan yang menjadi saudara
-   - person_2 = orang yang menjadi saudaranya
-   - relationship = "saudara_perempuan"
-
-D. Jangan membuat dua relasi yang sama hanya
-   dengan membalik posisi person_1 dan person_2.
-
-E. Jangan membalik arah hubungan orang tua dan anak.
+F. Jangan menyimpulkan hubungan hanya dari nama seseorang.
 
 ATURAN PEMAHAMAN CERITA:
 
@@ -124,28 +144,6 @@ ATURAN UNCERTAIN POINTS:
 5. Jika tidak ada ketidakjelasan atau pertentangan yang penting,
    gunakan array kosong untuk uncertain_points dan
    clarification_questions.
-
-ATURAN EKSTRAKSI ASET:
-
-1. Masukkan setiap aset yang disebut secara eksplisit, termasuk
-   sawah dan harta pusaka, meskipun pemiliknya tidak disebut.
-2. Pertahankan nama aset dan jenisnya hanya berdasarkan cerita.
-   Jangan menetapkan jenis atau status adat yang tidak disebutkan.
-3. Isi reported_owner hanya jika cerita secara jelas menyebut
-   siapa pemiliknya. Jangan menyimpulkan pemilik dari pihak yang
-   mengelola aset, hubungan keluarga, atau istilah "pusako".
-4. Evidence aset wajib berupa kutipan persis dari cerita yang
-   menyebut aset. Jika pemilik disebut, pilih kutipan yang juga
-   mendukung kepemilikan tersebut.
-
-Contoh:
-- "Sawah itu milik Siti" menghasilkan aset sawah, pemilik Siti,
-  dan evidence "Sawah itu milik Siti".
-- "Siti mengelola sawah pusako" menghasilkan aset sawah pusako,
-  pemilik null, dan evidence "Siti mengelola sawah pusako".
-- "Kami memiliki harta pusaka" menghasilkan aset harta pusaka
-  dan hanya menyebut pemilik jika pihak "kami" dapat dinyatakan
-  apa adanya tanpa menebak identitas orang tertentu.
 
 ATURAN EVIDENCE:
 

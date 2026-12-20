@@ -1,20 +1,28 @@
-import { useCallback, useEffect, useState } from 'react'
-import { AlertCircle, ArrowRight, BookOpenText, Check, House, LoaderCircle, Map, RefreshCw, Sparkles, Waves, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertCircle, ArrowRight, BookOpenText, Check, House, LoaderCircle, Map, Pencil, RefreshCw, Sparkles, Trash2, Waves, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { apiRequest } from '../services/apiClient'
+import { extractOriginPlainText, extractOriginText } from '../utils/assetFormat'
+import { getActiveStoryId, subscribeActiveStoryId } from '../utils/storySession'
 import { TranslatedUi } from '../i18n/LanguageContext'
 
-const references = [
-  { id: '[1]', title: 'Pusako tinggi dan gadai', source: 'Khairuddin dkk. · El-Usrah: Jurnal Hukum Keluarga · hlm. 564' },
-  { id: '[2]', title: 'Asal-usul pusako randah', source: "Halimatussa'diyah dkk. · HTS Teologiese Studies · 80(1), 2024" },
+const assetCategoryOptions = [
+  'Belum Diklasifikasikan',
+  'Pusako Tinggi',
+  'Pusako Rendah',
 ]
 
-const gadaiConditions = [
-  ['Maik tabuju di ateh rumah', 'Biaya penyelenggaraan pemakaman anggota kaum.'],
-  ['Rumah gadang katirisan', 'Perbaikan rumah gadang yang rusak atau bocor.'],
-  ['Gadih gadang indak balaki', 'Biaya pernikahan perempuan dewasa dalam kaum.'],
-  ['Mananggakan gala pusako', 'Biaya pengangkatan gelar pusaka kaum.'],
+const assetStatusOptions = [
+  { value: 'belum diverifikasi', label: 'Belum diverifikasi' },
+  { value: 'terverifikasi', label: 'Terverifikasi' },
+  { value: 'ditolak', label: 'Ditolak' },
 ]
+
+const classificationToDbCategory = {
+  pusako_tinggi: 'Pusako Tinggi',
+  pusako_randah: 'Pusako Rendah',
+  belum_dapat_ditentukan: 'Belum Diklasifikasikan',
+}
 
 function mapAsset(asset) {
   if (
@@ -75,7 +83,220 @@ function getCategoryTone(category) {
   return 'ask'
 }
 
+const classificationLabels = {
+  pusako_tinggi: 'Pusako Tinggi',
+  pusako_randah: 'Pusako Rendah',
+  belum_dapat_ditentukan: 'Belum Dapat Ditentukan',
+}
+
+function buildClassificationStory(asset, peopleById) {
+  if (!asset) return ''
+  const parts = [`Aset bernama ${asset.name} berjenis ${asset.jenis_aset}.`]
+  if (asset.lokasi) parts.push(`Lokasinya di ${asset.lokasi}.`)
+  if (asset.deskripsi) parts.push(`Deskripsi: ${asset.deskripsi}.`)
+  const originText = extractOriginPlainText(asset.asal_usul)
+  if (originText) parts.push(`Asal-usul dan bukti yang tercatat: ${originText}.`)
+  if (asset.pemilik_id != null && peopleById[String(asset.pemilik_id)]) {
+    parts.push(`Pemilik yang tercatat adalah ${peopleById[String(asset.pemilik_id)]}.`)
+  }
+  if (asset.pengelola_id != null && peopleById[String(asset.pengelola_id)]) {
+    parts.push(`Pengelola yang tercatat adalah ${peopleById[String(asset.pengelola_id)]}.`)
+  }
+  return parts.join(' ').slice(0, 20000)
+}
+
+function buildAssistantQuestion(question, asset) {
+  const trimmed = question.trim()
+  if (!asset) return trimmed.slice(0, 4000)
+  const combined = `Terkait ${asset.jenis_aset}: ${trimmed}`
+  return combined.length <= 4000 ? combined : trimmed.slice(0, 4000)
+}
+
+function validateClassificationResponse(payload) {
+  if (
+    !payload
+    || typeof payload !== 'object'
+    || !(payload.classification in classificationLabels)
+    || typeof payload.summary !== 'string'
+    || typeof payload.reasoning !== 'string'
+    || typeof payload.insufficient_evidence !== 'boolean'
+    || !Array.isArray(payload.asset_facts)
+    || !Array.isArray(payload.fulfilled_conditions)
+    || !Array.isArray(payload.unfulfilled_conditions)
+    || !Array.isArray(payload.unknown_conditions)
+    || !Array.isArray(payload.sources)
+    || !Array.isArray(payload.clarification_questions)
+  ) {
+    throw new Error('Backend mengembalikan hasil klasifikasi AI yang tidak valid.')
+  }
+  return payload
+}
+
+function validateAssistantResponse(payload) {
+  if (
+    !payload
+    || typeof payload !== 'object'
+    || typeof payload.answer !== 'string'
+    || !Array.isArray(payload.sources)
+    || typeof payload.needs_clarification !== 'boolean'
+    || !Array.isArray(payload.clarifying_questions)
+    || typeof payload.insufficient_context !== 'boolean'
+  ) {
+    throw new Error('Backend mengembalikan hasil asisten AI yang tidak valid.')
+  }
+  return payload
+}
+
+function formatSourceLocation(source) {
+  const parts = [source.source_code, source.source_filename].filter(Boolean)
+  if (source.page_number != null) parts.push(`hlm. ${source.page_number}`)
+  return parts.join(' · ')
+}
+
+function AssetFormDialog({ asset, peopleOptions, onClose, onSave }) {
+  const [namaAset, setNamaAset] = useState(asset?.nama_aset ?? '')
+  const [jenisAset, setJenisAset] = useState(asset?.jenis_aset ?? '')
+  const [kategori, setKategori] = useState(asset?.kategori ?? 'Belum Diklasifikasikan')
+  const [lokasi, setLokasi] = useState(asset?.lokasi ?? '')
+  const [deskripsi, setDeskripsi] = useState(asset?.deskripsi ?? '')
+  const [asalUsul, setAsalUsul] = useState(extractOriginPlainText(asset?.asal_usul ?? ''))
+  const [pemilikId, setPemilikId] = useState(asset?.pemilik_id != null ? String(asset.pemilik_id) : '')
+  const [pengelolaId, setPengelolaId] = useState(asset?.pengelola_id != null ? String(asset.pengelola_id) : '')
+  const [sumberInformasi, setSumberInformasi] = useState(asset?.sumber_informasi ?? '')
+  const [status, setStatus] = useState(asset?.status?.toLowerCase() ?? 'belum diverifikasi')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    if (!namaAset.trim() || !jenisAset.trim()) {
+      setError('Nama aset dan jenis aset wajib diisi.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      const payload = {
+        nama_aset: namaAset.trim(),
+        jenis_aset: jenisAset.trim(),
+        kategori: kategori || null,
+        lokasi: lokasi.trim() || null,
+        deskripsi: deskripsi.trim() || null,
+        asal_usul: asalUsul.trim() || null,
+        pemilik_id: pemilikId ? Number(pemilikId) : null,
+        pengelola_id: pengelolaId ? Number(pengelolaId) : null,
+        sumber_informasi: sumberInformasi.trim() || null,
+        ...(asset ? { status } : {}),
+      }
+      await onSave(asset ? asset.id : null, payload)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan data aset.')
+      setSaving(false)
+    }
+  }
+
+  return (
+    <TranslatedUi>
+      <div
+        className="modal-backdrop"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !saving) onClose()
+        }}
+      >
+        <section aria-labelledby="asset-form-title" aria-modal="true" className="modal-panel" role="dialog">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="eyebrow">{asset ? `Edit aset · #${asset.id}` : 'Catat aset baru'}</p>
+              <h2 className="mt-2 font-display text-2xl font-semibold text-ink" id="asset-form-title">
+                {asset ? 'Perbarui data aset' : 'Tambah aset'}
+              </h2>
+            </div>
+            <button aria-label="Tutup" className="rounded-full border border-stone-300 p-2 text-stone-600" disabled={saving} onClick={onClose} type="button">
+              <X size={17} />
+            </button>
+          </div>
+          <form className="mt-4 space-y-3" onSubmit={handleSubmit}>
+            <label className="block">
+              <span className="field-label">Nama aset</span>
+              <input className="field-control" disabled={saving} onChange={(event) => setNamaAset(event.target.value)} required value={namaAset} />
+            </label>
+            <label className="block">
+              <span className="field-label">Jenis aset</span>
+              <input className="field-control" disabled={saving} onChange={(event) => setJenisAset(event.target.value)} placeholder="Contoh: Sawah, Tanah, Rumah Gadang" required value={jenisAset} />
+            </label>
+            <label className="block">
+              <span className="field-label">Kategori</span>
+              <select className="field-control" disabled={saving} onChange={(event) => setKategori(event.target.value)} value={kategori}>
+                {assetCategoryOptions.map((option) => (
+                  <option key={option} value={option}>{option}</option>
+                ))}
+              </select>
+            </label>
+            {asset && (
+              <label className="block">
+                <span className="field-label">Status verifikasi</span>
+                <select className="field-control" disabled={saving} onChange={(event) => setStatus(event.target.value)} value={status}>
+                  {assetStatusOptions.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="block">
+              <span className="field-label">Lokasi</span>
+              <input className="field-control" disabled={saving} onChange={(event) => setLokasi(event.target.value)} value={lokasi} />
+            </label>
+            <label className="block">
+              <span className="field-label">Deskripsi</span>
+              <textarea className="field-control min-h-16 resize-y" disabled={saving} onChange={(event) => setDeskripsi(event.target.value)} value={deskripsi} />
+            </label>
+            <label className="block">
+              <span className="field-label">Asal-usul</span>
+              <textarea className="field-control min-h-16 resize-y" disabled={saving} onChange={(event) => setAsalUsul(event.target.value)} value={asalUsul} />
+            </label>
+            <label className="block">
+              <span className="field-label">Pemilik (opsional)</span>
+              <select className="field-control" disabled={saving} onChange={(event) => setPemilikId(event.target.value)} value={pemilikId}>
+                <option value="">Belum tercatat</option>
+                {peopleOptions.map(([id, name]) => (
+                  <option key={id} value={id}>{name} · ID {id}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="field-label">Pengelola (opsional)</span>
+              <select className="field-control" disabled={saving} onChange={(event) => setPengelolaId(event.target.value)} value={pengelolaId}>
+                <option value="">Belum tercatat</option>
+                {peopleOptions.map(([id, name]) => (
+                  <option key={id} value={id}>{name} · ID {id}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="field-label">Sumber informasi</span>
+              <input className="field-control" disabled={saving} onChange={(event) => setSumberInformasi(event.target.value)} value={sumberInformasi} />
+            </label>
+            {error && (
+              <p aria-live="assertive" className="harato-error">
+                <AlertCircle aria-hidden="true" size={15} />
+                <span>{error}</span>
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button className="button button-outline" disabled={saving} onClick={onClose} type="button">Batal</button>
+              <button className="button button-primary" disabled={saving} type="submit">
+                {saving ? 'Menyimpan...' : asset ? 'Simpan perubahan' : 'Simpan aset'}
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </TranslatedUi>
+  )
+}
+
 function HaratoPage() {
+  const [activeStoryId, setActiveStoryId] = useState(() => getActiveStoryId())
   const [assets, setAssets] = useState([])
   const [peopleById, setPeopleById] = useState({})
   const [selectedId, setSelectedId] = useState(null)
@@ -86,16 +307,33 @@ function HaratoPage() {
   const [detailsLoading, setDetailsLoading] = useState(false)
   const [detailsError, setDetailsError] = useState('')
   const [detailReloadToken, setDetailReloadToken] = useState(0)
-  const [conditionAnswers, setConditionAnswers] = useState({})
   const [showReferences, setShowReferences] = useState(false)
+  const [references, setReferences] = useState([])
+  const [referencesLoading, setReferencesLoading] = useState(false)
+  const [referencesError, setReferencesError] = useState('')
+  const [assetDialog, setAssetDialog] = useState(null)
+  const [deletingAsset, setDeletingAsset] = useState(false)
+  const [applyingCategory, setApplyingCategory] = useState(false)
   const [showAssistant, setShowAssistant] = useState(false)
   const [assistantQuestion, setAssistantQuestion] = useState('')
-  const [assistantAnswer, setAssistantAnswer] = useState('')
+  const [assistantResult, setAssistantResult] = useState(null)
+  const [assistantLoading, setAssistantLoading] = useState(false)
+  const [assistantError, setAssistantError] = useState('')
+  const assistantRequestIdRef = useRef(0)
+  const [classificationStories, setClassificationStories] = useState({})
+  const [classificationResults, setClassificationResults] = useState({})
+  const [classificationErrors, setClassificationErrors] = useState({})
+  const [classificationLoadingId, setClassificationLoadingId] = useState(null)
   const [notice, setNotice] = useState('')
   const selected = assets.find((asset) => asset.id === selectedId) ?? null
   const activeAsset = selectedAssetDetails?.id === selectedId ? selectedAssetDetails : selected
-  const selectedConditionAnswers = conditionAnswers[selectedId] ?? []
-  const fulfilledConditions = selectedConditionAnswers.filter((answer) => answer === 'Ya').length
+  const activeClassification = selectedId ? classificationResults[selectedId] ?? null : null
+  const activeClassificationError = selectedId ? classificationErrors[selectedId] ?? '' : ''
+  const defaultClassificationStory = buildClassificationStory(activeAsset, peopleById)
+  const activeClassificationStory = selectedId && selectedId in classificationStories
+    ? classificationStories[selectedId]
+    : defaultClassificationStory
+  const isClassifying = selectedId != null && classificationLoadingId === selectedId
   const assistantSuggestions = activeAsset
     ? [`Apa yang perlu ditanyakan tentang ${activeAsset.name.toLocaleLowerCase('id')}?`, 'Siapa yang perlu dilibatkan?']
     : []
@@ -106,7 +344,7 @@ function HaratoPage() {
       ['Lokasi', activeAsset.lokasi],
       ['Deskripsi', activeAsset.deskripsi],
       ['Pemilik', getPersonLabel(activeAsset.pemilik_id, peopleById)],
-      ['Asal-usul', activeAsset.asal_usul],
+      ['Asal-usul', extractOriginText(activeAsset.asal_usul)],
       ['Pengelola', getPersonLabel(activeAsset.pengelola_id, peopleById)],
       ['Status', activeAsset.status],
       ['Sumber informasi', activeAsset.sumber_informasi],
@@ -114,14 +352,26 @@ function HaratoPage() {
     ]
     : []
 
+  useEffect(() => subscribeActiveStoryId(setActiveStoryId), [])
+
   const refreshAssets = useCallback(async (showSuccessNotice = false) => {
+    if (!activeStoryId) {
+      setAssets([])
+      setPeopleById({})
+      setSelectedId(null)
+      setSelectedAssetDetails(null)
+      setAssetsError('')
+      setPeopleError('')
+      setAssetsLoading(false)
+      return
+    }
     setAssetsLoading(true)
     setAssetsError('')
     setPeopleError('')
     try {
       const [assetResult, peopleResult] = await Promise.allSettled([
-        apiRequest('/assets/'),
-        apiRequest('/persons/'),
+        apiRequest(`/assets/?story_id=${activeStoryId}`),
+        apiRequest(`/persons/?story_id=${activeStoryId}`),
       ])
       if (assetResult.status === 'rejected') throw assetResult.reason
       if (!Array.isArray(assetResult.value)) {
@@ -161,7 +411,7 @@ function HaratoPage() {
     } finally {
       setAssetsLoading(false)
     }
-  }, [])
+  }, [activeStoryId])
 
   useEffect(() => {
     refreshAssets()
@@ -201,10 +451,164 @@ function HaratoPage() {
     }
   }, [selectedId, detailReloadToken])
 
-  function askAssistant(event) {
+  async function runClassification() {
+    if (!activeAsset || classificationLoadingId != null) return
+    const assetId = activeAsset.id
+    const story = activeClassificationStory.trim()
+
+    if (story.length < 10) {
+      setClassificationErrors((current) => ({
+        ...current,
+        [assetId]: 'Cerita atau informasi aset minimal 10 karakter sebelum dapat diklasifikasikan.',
+      }))
+      return
+    }
+
+    setClassificationLoadingId(assetId)
+    setNotice('')
+    setClassificationErrors((current) => ({ ...current, [assetId]: '' }))
+
+    try {
+      const response = await apiRequest('/ai/classification', {
+        method: 'POST',
+        body: JSON.stringify({ story }),
+      })
+      const validated = validateClassificationResponse(response)
+      setClassificationResults((current) => ({ ...current, [assetId]: validated }))
+      setNotice('Hasil klasifikasi AI berhasil diterima. Tinjau bukti dan rujukan bersama keluarga.')
+    } catch (error) {
+      setClassificationErrors((current) => ({
+        ...current,
+        [assetId]: error instanceof Error ? error.message : 'Klasifikasi AI gagal diproses.',
+      }))
+    } finally {
+      setClassificationLoadingId((current) => (current === assetId ? null : current))
+    }
+  }
+
+  async function askAssistant(event) {
     event.preventDefault()
-    if (!assistantQuestion.trim() || !activeAsset) return
-    setAssistantAnswer(/nilai|harga/i.test(assistantQuestion) ? 'insufficient' : 'example')
+    if (!activeAsset || assistantLoading) return
+    const trimmedQuestion = assistantQuestion.trim()
+
+    if (trimmedQuestion.length < 3) {
+      setAssistantError('Pertanyaan minimal 3 karakter.')
+      return
+    }
+
+    const nextRequestId = assistantRequestIdRef.current + 1
+    assistantRequestIdRef.current = nextRequestId
+    setAssistantLoading(true)
+    setAssistantError('')
+    setAssistantResult(null)
+
+    try {
+      const response = await apiRequest('/ai/assistant', {
+        method: 'POST',
+        body: JSON.stringify({
+          question: buildAssistantQuestion(trimmedQuestion, activeAsset),
+        }),
+      })
+      const validated = validateAssistantResponse(response)
+      if (assistantRequestIdRef.current === nextRequestId) {
+        setAssistantResult(validated)
+      }
+    } catch (error) {
+      if (assistantRequestIdRef.current === nextRequestId) {
+        setAssistantError(
+          error instanceof Error ? error.message : 'Asisten AI gagal memproses pertanyaan.',
+        )
+      }
+    } finally {
+      if (assistantRequestIdRef.current === nextRequestId) {
+        setAssistantLoading(false)
+      }
+    }
+  }
+
+  async function openReferences() {
+    setShowReferences(true)
+    setReferencesLoading(true)
+    setReferencesError('')
+    try {
+      const response = await apiRequest('/references')
+      if (!Array.isArray(response)) {
+        throw new Error('Backend tidak mengembalikan daftar rujukan dalam format array.')
+      }
+      setReferences(response)
+    } catch (error) {
+      setReferencesError(error instanceof Error ? error.message : 'Daftar rujukan gagal dimuat.')
+    } finally {
+      setReferencesLoading(false)
+    }
+  }
+
+  async function saveAsset(assetId, payload) {
+    if (assetId != null) {
+      const updated = mapAsset(await apiRequest(`/assets/${assetId}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }))
+      setSelectedAssetDetails(updated)
+      setNotice(`Data aset “${updated.name}” berhasil diperbarui.`)
+    } else {
+      const created = mapAsset(await apiRequest('/assets/', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }))
+      setSelectedId(created.id)
+      setNotice(`Aset baru “${created.name}” berhasil ditambahkan ke backend.`)
+    }
+    setAssetDialog(null)
+    await refreshAssets()
+  }
+
+  async function deleteSelectedAsset() {
+    if (!activeAsset || deletingAsset) return
+    if (!window.confirm(`Hapus aset “${activeAsset.name}” dari database?`)) return
+    setDeletingAsset(true)
+    setNotice('')
+    try {
+      await apiRequest(`/assets/${activeAsset.id}`, { method: 'DELETE' })
+      setSelectedAssetDetails(null)
+      setSelectedId(null)
+      setNotice(`Aset “${activeAsset.name}” berhasil dihapus.`)
+      await refreshAssets()
+    } catch (error) {
+      setAssetsError(error instanceof Error ? error.message : 'Gagal menghapus aset.')
+    } finally {
+      setDeletingAsset(false)
+    }
+  }
+
+  async function applyClassificationCategory() {
+    if (!activeAsset || !activeClassification || applyingCategory) return
+    const nextCategory = classificationToDbCategory[activeClassification.classification]
+    if (!nextCategory) return
+    setApplyingCategory(true)
+    setNotice('')
+    try {
+      const updated = mapAsset(await apiRequest(`/assets/${activeAsset.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ kategori: nextCategory }),
+      }))
+      setSelectedAssetDetails(updated)
+      setAssets((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+      setNotice(`Kategori aset diperbarui menjadi “${nextCategory}” (status verifikasi tetap tidak berubah).`)
+    } catch (error) {
+      setClassificationErrors((current) => ({
+        ...current,
+        [activeAsset.id]: error instanceof Error ? error.message : 'Gagal menerapkan kategori ke backend.',
+      }))
+    } finally {
+      setApplyingCategory(false)
+    }
+  }
+
+  function closeAssistant() {
+    assistantRequestIdRef.current += 1
+    setShowAssistant(false)
+    setAssistantLoading(false)
   }
 
   return (
@@ -218,7 +622,11 @@ function HaratoPage() {
         </header>
 
         <div className="harato-kaum-banner">
-          <span>Aset yang tercatat di backend</span>
+          <span>
+            {activeStoryId
+              ? `Aset dari sesi cerita Ranji #${activeStoryId}`
+              : 'Belum ada sesi cerita Ranji aktif'}
+          </span>
           <Link className="harato-ranji-link" to="/ranji">
             Lihat Ranji <ArrowRight aria-hidden="true" size={9} />
           </Link>
@@ -255,7 +663,14 @@ function HaratoPage() {
               {assetsLoading && !assets.length
                 ? <p className="harato-empty-state"><LoaderCircle aria-hidden="true" className="harato-spinner" size={16} /> Memuat data aset...</p>
                 : !assets.length && !assetsError
-                  ? <p className="harato-empty-state">Belum ada data aset dari backend.</p>
+                  ? (
+                    <div className="harato-empty-state">
+                      <p>Belum ada aset yang disebutkan dalam cerita Ranji Anda.</p>
+                      <Link className="harato-ranji-link mt-2 inline-flex" to="/ranji">
+                        Ceritakan di halaman Ranji <ArrowRight aria-hidden="true" size={9} />
+                      </Link>
+                    </div>
+                  )
                   : assets.map((asset) => {
                     const active = selectedId === asset.id
                     const AssetIcon = getAssetIcon(asset.jenis_aset)
@@ -268,7 +683,10 @@ function HaratoPage() {
                           setSelectedId(asset.id)
                           setNotice('')
                           setAssistantQuestion('')
-                          setAssistantAnswer('')
+                          setAssistantResult(null)
+                          setAssistantError('')
+                          assistantRequestIdRef.current += 1
+                          setAssistantLoading(false)
                         }}
                         type="button"
                       >
@@ -281,7 +699,9 @@ function HaratoPage() {
                           </span>
                           <span className="harato-asset-tags">
                             <span className={`harato-classification-tag harato-classification-${getCategoryTone(asset.kategori)}`}>
-                              {formatAssetValue(asset.kategori)}
+                              {asset.kategori === 'Belum Diklasifikasikan' || !asset.kategori
+                                ? 'Perlu verifikasi'
+                                : asset.kategori}
                             </span>
                           </span>
                         </span>
@@ -302,7 +722,26 @@ function HaratoPage() {
                         <p className="harato-eyebrow">Aset #{activeAsset.id} / {activeAsset.jenis_aset}</p>
                         <h2>{activeAsset.name}</h2>
                       </div>
-                      <span className="harato-draft-tag">{formatAssetValue(activeAsset.status)}</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="harato-draft-tag">{formatAssetValue(activeAsset.status)}</span>
+                        <button
+                          aria-label={`Edit aset ${activeAsset.name}`}
+                          className="harato-reload-button"
+                          onClick={() => setAssetDialog({ mode: 'edit', asset: activeAsset })}
+                          type="button"
+                        >
+                          <Pencil aria-hidden="true" size={12} /> Edit
+                        </button>
+                        <button
+                          aria-label={`Hapus aset ${activeAsset.name}`}
+                          className="harato-reload-button"
+                          disabled={deletingAsset}
+                          onClick={deleteSelectedAsset}
+                          type="button"
+                        >
+                          <Trash2 aria-hidden="true" size={12} /> Hapus
+                        </button>
+                      </div>
                     </div>
 
                     <div className="harato-supporting">
@@ -330,11 +769,39 @@ function HaratoPage() {
                           Nama pemilik/pengelola tidak tersedia; yang ditampilkan adalah ID relasi.
                         </p>
                       )}
-                      <button className="harato-update-button" onClick={() => {
-                        setNotice('Klasifikasi AI belum terhubung. Tidak ada perubahan yang dikirim ke backend.')
-                      }} type="button">
-                        <Sparkles aria-hidden="true" size={9} /> Perbarui klasifikasi
+                      <div className="harato-ai-story">
+                        <label className="field-label" htmlFor="classification-story">
+                          Cerita / asal-usul untuk klasifikasi AI
+                        </label>
+                        <textarea
+                          className="field-control min-h-20 resize-y"
+                          disabled={isClassifying}
+                          id="classification-story"
+                          onChange={(event) => {
+                            const value = event.target.value
+                            setClassificationStories((current) => ({ ...current, [activeAsset.id]: value }))
+                          }}
+                          placeholder="Tuliskan asal-usul, riwayat pewarisan, atau bukti terkait aset ini..."
+                          value={activeClassificationStory}
+                        />
+                      </div>
+                      <button
+                        aria-busy={isClassifying}
+                        className="harato-update-button"
+                        disabled={classificationLoadingId != null}
+                        onClick={runClassification}
+                        type="button"
+                      >
+                        {isClassifying
+                          ? <><LoaderCircle aria-hidden="true" className="harato-spinner" size={12} /> Menganalisis klasifikasi...</>
+                          : <><Sparkles aria-hidden="true" size={9} /> Perbarui klasifikasi</>}
                       </button>
+                      {activeClassificationError && (
+                        <p aria-live="assertive" className="harato-error">
+                          <AlertCircle aria-hidden="true" size={15} />
+                          <span>Klasifikasi AI gagal: {activeClassificationError}</span>
+                        </p>
+                      )}
                       {notice && <p aria-live="polite" className="harato-notice">{notice}</p>}
                     </div>
                   </>
@@ -345,69 +812,143 @@ function HaratoPage() {
                       ? <><LoaderCircle aria-hidden="true" className="harato-spinner" size={16} /> Memuat detail aset...</>
                       : assetsError
                         ? 'Detail aset tidak tersedia karena daftar aset gagal dimuat.'
-                        : 'Pilih aset untuk melihat detailnya.'}
+                        : assets.length === 0
+                          ? 'Belum ada aset dari cerita Ranji. Jika cerita keluarga menyebutkan sawah, tanah, atau rumah gadang, aset tersebut akan tampil otomatis di sini.'
+                          : 'Pilih aset untuk melihat detailnya.'}
                   </p>
                 )}
             </section>
 
             {activeAsset && (
               <section className="harato-classification-panel">
-                <p className="harato-classification-eyebrow">Kategori aset · data backend</p>
-                <h2>{formatAssetValue(activeAsset.kategori)}</h2>
-                <span className="harato-backend-status">Status: {formatAssetValue(activeAsset.status)}</span>
-                <p>
-                  Jenis: {activeAsset.jenis_aset}. Lokasi: {formatAssetValue(activeAsset.lokasi)}.
-                </p>
-                <button className="harato-source-button" onClick={() => setShowReferences(true)} type="button">
+                {activeClassification
+                  ? (
+                    <>
+                      <p className="harato-classification-eyebrow">Hasil klasifikasi AI · draf tinjauan</p>
+                      <h2>{classificationLabels[activeClassification.classification]}</h2>
+                      <span className="harato-backend-status">
+                        {activeClassification.insufficient_evidence ? 'Bukti belum mencukupi' : 'Berdasarkan referensi'}
+                      </span>
+                      <p>{activeClassification.summary}</p>
+                      <p className="harato-ai-reasoning">{activeClassification.reasoning}</p>
+                      <p className="harato-ai-db-ref">
+                        Tercatat di database: {formatAssetValue(activeAsset.kategori)} · Status: {formatAssetValue(activeAsset.status)}
+                      </p>
+                      <button
+                        className="harato-source-button"
+                        disabled={applyingCategory}
+                        onClick={applyClassificationCategory}
+                        type="button"
+                      >
+                        <Check aria-hidden="true" size={12} />
+                        {applyingCategory ? 'Menyimpan kategori...' : 'Terapkan kategori ke data aset'}
+                      </button>
+
+                      {activeClassification.asset_facts.length > 0 && (
+                        <div className="harato-ai-section">
+                          <h3>Fakta dari cerita</h3>
+                          <ul>
+                            {activeClassification.asset_facts.map((item, index) => (
+                              <li key={`${item.fact}-${index}`}>
+                                <strong>{item.fact}</strong>
+                                <span>Bukti: “{item.user_evidence}”</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {activeClassification.fulfilled_conditions.length > 0 && (
+                        <div className="harato-ai-section">
+                          <h3>Kondisi terpenuhi</h3>
+                          <ul>
+                            {activeClassification.fulfilled_conditions.map((item, index) => (
+                              <li key={`${item.condition}-${index}`}>
+                                <strong>{item.condition}</strong>
+                                <span>{item.explanation}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {activeClassification.unfulfilled_conditions.length > 0 && (
+                        <div className="harato-ai-section">
+                          <h3>Kondisi belum terpenuhi</h3>
+                          <ul>
+                            {activeClassification.unfulfilled_conditions.map((item, index) => (
+                              <li key={`${item.condition}-${index}`}>
+                                <strong>{item.condition}</strong>
+                                <span>{item.explanation}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {activeClassification.unknown_conditions.length > 0 && (
+                        <div className="harato-ai-section">
+                          <h3>Kondisi belum dapat dipastikan</h3>
+                          <ul>
+                            {activeClassification.unknown_conditions.map((item, index) => (
+                              <li key={`${item.condition}-${index}`}>
+                                <strong>{item.condition}</strong>
+                                <span>{item.explanation}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {activeClassification.clarification_questions.length > 0 && (
+                        <div className="harato-ai-section">
+                          <h3>Pertanyaan klarifikasi</h3>
+                          <ul>
+                            {activeClassification.clarification_questions.map((item, index) => (
+                              <li key={`${item.question}-${index}`}>
+                                <strong>{item.question}</strong>
+                                {item.reason && <span>{item.reason}</span>}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {activeClassification.sources.length > 0 && (
+                        <div className="harato-ai-section">
+                          <h3>Sumber referensi Knowledge Base</h3>
+                          <ul>
+                            {activeClassification.sources.map((source) => (
+                              <li key={source.chunk_id}>
+                                <strong>{formatSourceLocation(source)}</strong>
+                                <span>“{source.supporting_quote}”</span>
+                                {source.scope_limitation && (
+                                  <span className="harato-ai-scope">{source.scope_limitation}</span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
+                  )
+                  : (
+                    <>
+                      <p className="harato-classification-eyebrow">Kategori aset · data backend</p>
+                      <h2>{activeAsset.kategori === 'Belum Diklasifikasikan' || !activeAsset.kategori
+                        ? 'Perlu verifikasi'
+                        : activeAsset.kategori}</h2>
+                      <span className="harato-backend-status">Status: {formatAssetValue(activeAsset.status)}</span>
+                      <p>
+                        Jenis: {activeAsset.jenis_aset}. Lokasi: {formatAssetValue(activeAsset.lokasi)}.
+                      </p>
+                    </>
+                  )}
+                <button className="harato-source-button" onClick={openReferences} type="button">
                   <BookOpenText aria-hidden="true" size={9} /> Baca rujukan adat umum <ArrowRight aria-hidden="true" size={8} />
                 </button>
               </section>
             )}
-
-            {activeAsset && <section className="harato-panel harato-conditions-panel">
-              <div className="harato-conditions-heading">
-                <div>
-                  <p className="harato-eyebrow">Catatan lokal · bukan data backend</p>
-                  <h2>Cek Syarat Gadai</h2>
-                </div>
-                <span className="harato-condition-count">Ya: {fulfilledConditions} dari {gadaiConditions.length}</span>
-              </div>
-              <p className="harato-conditions-description">
-                Backend belum menyediakan daftar syarat gadai atau hasil verifikasi. Checklist ini hanya catatan sesi dan tidak menentukan status adat.
-              </p>
-              <ul className="harato-condition-list">
-                {gadaiConditions.map(([condition, explanation], index) => {
-                  const answer = selectedConditionAnswers[index] ?? 'Belum diisi'
-                  return (
-                    <li key={condition}>
-                      <button
-                        aria-pressed={answer === 'Ya'}
-                        className="harato-condition-toggle"
-                        onClick={() => setConditionAnswers((current) => {
-                          const currentAnswers = [...(current[selectedId] ?? [])]
-                          currentAnswers[index] = currentAnswers[index] === 'Ya' ? 'Tidak' : 'Ya'
-                          return { ...current, [selectedId]: currentAnswers }
-                        })}
-                        type="button"
-                      >
-                        <span className={`harato-condition-check${answer === 'Ya' ? ' harato-condition-yes' : ''}`}>
-                          {answer === 'Ya' ? <Check aria-hidden="true" size={9} /> : answer === 'Tidak' ? '–' : '·'}
-                        </span>
-                        <span className="harato-condition-copy">
-                          <strong>{condition}</strong>
-                          <span>{explanation}</span>
-                        </span>
-                        <span className={`harato-condition-answer${answer === 'Ya' ? ' harato-condition-answer-yes' : ''}`}>{answer}</span>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-              <div className="harato-adat-note">
-                <strong>Adat Salingka Nagari</strong>
-                <span>Catatan checklist hanya berlaku di sesi ini dan tidak disimpan ke backend. Konfirmasikan riwayat serta ketentuan setempat kepada kaum dan ninik mamak/KAN.</span>
-              </div>
-            </section>}
 
             <div className="harato-actions">
               <Link className="harato-discuss-button" to="/musyawarah">
@@ -426,19 +967,37 @@ function HaratoPage() {
           if (event.target === event.currentTarget) setShowReferences(false)
         }}>
           <section aria-labelledby="reference-dialog-title" aria-modal="true" className="modal-panel" role="dialog">
-            <p className="eyebrow">Rujukan umum</p>
+            <p className="eyebrow">Rujukan umum · data backend</p>
             <h2 className="mt-2 font-display text-2xl font-semibold text-ink" id="reference-dialog-title">Bahan bacaan adat</h2>
-            <div className="mt-4 divide-y divide-[#e6d9c9]">
-              {references.map((reference) => (
-                <article className="py-3" key={reference.id}>
-                  <p className="text-[10px] font-semibold text-maroon">{reference.id}</p>
-                  <h3 className="mt-1 text-sm font-semibold text-ink">{reference.title}</h3>
-                  <p className="mt-1 text-xs leading-5 text-stone-600">{reference.source}</p>
-                </article>
-              ))}
-            </div>
+            {referencesLoading && (
+              <p className="harato-empty-state mt-4">
+                <LoaderCircle aria-hidden="true" className="harato-spinner" size={16} /> Memuat daftar rujukan...
+              </p>
+            )}
+            {referencesError && (
+              <p aria-live="assertive" className="harato-error mt-4">
+                <AlertCircle aria-hidden="true" size={15} />
+                <span>{referencesError}</span>
+              </p>
+            )}
+            {!referencesLoading && !referencesError && references.length === 0 && (
+              <p className="mt-4 text-xs text-stone-600">Belum ada data rujukan pada backend.</p>
+            )}
+            {!referencesLoading && !referencesError && references.length > 0 && (
+              <div className="mt-4 divide-y divide-[#e6d9c9]">
+                {references.map((reference) => (
+                  <article className="py-3" key={reference.id}>
+                    <p className="text-[10px] font-semibold text-maroon">{reference.reference_code}</p>
+                    <h3 className="mt-1 text-sm font-semibold text-ink">{reference.title}</h3>
+                    {reference.source_detail && (
+                      <p className="mt-1 text-xs leading-5 text-stone-600">{reference.source_detail}</p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
             <p className="mt-3 text-[10px] leading-5 text-stone-500">
-              Rujukan ini disertakan sebagai konteks awal. Periksa sumber dan penerapannya bersama pemangku adat.
+              Rujukan ini dimuat langsung dari database sebagai konteks awal. Periksa penerapannya bersama pemangku adat.
             </p>
             <div className="mt-5 flex justify-end">
               <button className="button button-primary" onClick={() => setShowReferences(false)} type="button">Tutup</button>
@@ -446,9 +1005,17 @@ function HaratoPage() {
           </section>
         </div>
       )}
+      {assetDialog && (
+        <AssetFormDialog
+          asset={assetDialog.mode === 'edit' ? assetDialog.asset : null}
+          onClose={() => setAssetDialog(null)}
+          onSave={saveAsset}
+          peopleOptions={Object.entries(peopleById)}
+        />
+      )}
       {showAssistant && activeAsset && (
         <div className="modal-backdrop" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setShowAssistant(false)
+          if (event.target === event.currentTarget) closeAssistant()
         }}>
           <section aria-labelledby="asset-assistant-title" aria-modal="true" className="modal-panel" role="dialog">
             <div className="flex items-start justify-between gap-4">
@@ -457,15 +1024,16 @@ function HaratoPage() {
                 <h2 className="mt-2 font-display text-2xl font-semibold text-ink" id="asset-assistant-title">Tanya AI tentang aset ini</h2>
                 <p className="mt-1 text-[10px] text-stone-500">{activeAsset.name}</p>
               </div>
-              <button aria-label="Tutup" className="rounded-full border border-stone-300 p-2 text-stone-600" onClick={() => setShowAssistant(false)} type="button">
+              <button aria-label="Tutup" className="rounded-full border border-stone-300 p-2 text-stone-600" onClick={closeAssistant} type="button">
                 <X size={17} />
               </button>
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
               {assistantSuggestions.map((suggestion) => (
-                <button className="segment-button text-left" key={suggestion} onClick={() => {
+                <button className="segment-button text-left" disabled={assistantLoading} key={suggestion} onClick={() => {
                   setAssistantQuestion(suggestion)
-                  setAssistantAnswer('')
+                  setAssistantResult(null)
+                  setAssistantError('')
                 }} type="button">
                   {suggestion}
                 </button>
@@ -473,27 +1041,66 @@ function HaratoPage() {
             </div>
             <form className="mt-4" onSubmit={askAssistant}>
               <label className="field-label" htmlFor="asset-question">Pertanyaan</label>
-              <textarea className="field-control min-h-24 resize-y" id="asset-question" onChange={(event) => {
+              <textarea className="field-control min-h-24 resize-y" disabled={assistantLoading} id="asset-question" onChange={(event) => {
                 setAssistantQuestion(event.target.value)
-                setAssistantAnswer('')
+                setAssistantResult(null)
+                setAssistantError('')
               }} placeholder="Tulis pertanyaan tentang aset..." value={assistantQuestion} />
-              <button className="button button-primary mt-3" type="submit">Tanya</button>
+              <button aria-busy={assistantLoading} className="button button-primary mt-3" disabled={assistantLoading} type="submit">
+                {assistantLoading
+                  ? <><LoaderCircle aria-hidden="true" className="harato-spinner" size={14} /> Memproses pertanyaan...</>
+                  : 'Tanya'}
+              </button>
             </form>
-            {assistantAnswer && (
-              <div className="mt-4 border border-[#e6d9c9] bg-[#f9f3e9] p-3">
-                <p className="eyebrow">{assistantAnswer === 'insufficient' ? 'Rujukan tidak mencukupi' : 'Jawaban contoh'}</p>
-                <p className="mt-2 text-xs leading-6 text-stone-700">
-                  {assistantAnswer === 'insufficient'
-                    ? 'Catatan ini tidak menyediakan dasar untuk menentukan nilai gadai. Tinjau riwayat aset dan konsultasikan ketentuan setempat dengan ninik mamak/KAN.'
-                    : activeAsset.deskripsi || activeAsset.asal_usul || 'Deskripsi dan asal-usul aset belum tersedia pada data backend.'}
+            {assistantError && (
+              <p aria-live="assertive" className="harato-error mt-4">
+                <AlertCircle aria-hidden="true" size={15} />
+                <span>{assistantError}</span>
+              </p>
+            )}
+            {assistantResult && (
+              <div aria-live="polite" className="mt-4 border border-[#e6d9c9] bg-[#f9f3e9] p-3">
+                <p className="eyebrow">
+                  {assistantResult.needs_clarification
+                    ? 'Perlu klarifikasi'
+                    : assistantResult.insufficient_context
+                      ? 'Referensi belum mencukupi'
+                      : 'Jawaban berbasis referensi AI'}
                 </p>
-                <p className="mt-2 text-[10px] text-stone-500">
-                  {assistantAnswer === 'insufficient' ? 'Tidak ada angka atau saran transaksi yang dapat disimpulkan.' : 'Jawaban contoh hanya menggunakan informasi aset yang tersedia.'}
+                <p className="mt-2 whitespace-pre-line text-xs leading-6 text-stone-700">
+                  {assistantResult.answer}
                 </p>
+                {assistantResult.clarifying_questions.length > 0 && (
+                  <div className="mt-3">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-stone-600">
+                      Pertanyaan lanjutan
+                    </p>
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-stone-700">
+                      {assistantResult.clarifying_questions.map((item, index) => (
+                        <li key={`${item}-${index}`}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {assistantResult.sources.length > 0 && (
+                  <div className="mt-3 border-t border-[#e6d9c9] pt-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-stone-600">
+                      Sumber referensi
+                    </p>
+                    <ul className="mt-1 space-y-2 text-[11px] leading-5 text-stone-600">
+                      {assistantResult.sources.map((source) => (
+                        <li key={source.chunk_id}>
+                          <strong className="text-ink">{formatSourceLocation(source)}</strong>
+                          <p>“{source.supporting_quote}”</p>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
             <p className="mt-3 text-[10px] leading-5 text-stone-500">
-              Jawaban ini hanya contoh dari prototype; tidak ada permintaan AI yang dikirim.
+              Jawaban dihasilkan melalui AI Service berdasarkan referensi Knowledge Base dan bukan keputusan adat.
             </p>
           </section>
         </div>

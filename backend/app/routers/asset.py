@@ -1,10 +1,13 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas.asset import AssetCreate, AssetUpdate, AssetResponse
 from app.crud import asset as asset_crud
+from app.services.story_session import append_story_asset_id
 
 
 router = APIRouter(
@@ -20,14 +23,26 @@ router = APIRouter(
 )
 def create_asset(
     asset: AssetCreate,
+    story_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db)
 ):
-    return asset_crud.create_asset(db, asset)
+    created = asset_crud.create_asset(db, asset)
+    if story_id is not None:
+        append_story_asset_id(db, story_id, created.id)
+    return created
 
 
 @router.get("/", response_model=list[AssetResponse])
-def get_all_assets(db: Session = Depends(get_db)):
-    return asset_crud.get_all_assets(db)
+def get_all_assets(
+    source: Optional[str] = Query(default=None),
+    story_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db)
+):
+    return asset_crud.get_all_assets(
+        db,
+        sumber_informasi=source,
+        story_id=story_id,
+    )
 
 
 @router.get("/{asset_id}", response_model=AssetResponse)

@@ -1,5 +1,7 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -32,8 +34,11 @@ def create_musyawarah(
 
 
 @router.get("/", response_model=list[MusyawarahResponse])
-def get_all_musyawarah(db: Session = Depends(get_db)):
-    return musyawarah_crud.get_all_musyawarah(db)
+def get_all_musyawarah(
+    story_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db)
+):
+    return musyawarah_crud.get_all_musyawarah(db, story_id=story_id)
 
 
 @router.get("/{musyawarah_id}", response_model=MusyawarahResponse)

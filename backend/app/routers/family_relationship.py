@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -17,8 +19,11 @@ router = APIRouter(
 
 
 @router.get("/", response_model=list[FamilyRelationshipResponse])
-def get_all(db: Session = Depends(get_db)):
-    return relationship_crud.get_all_family_relationships(db)
+def get_all(
+    story_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db)
+):
+    return relationship_crud.get_all_family_relationships(db, story_id=story_id)
 
 
 @router.get(

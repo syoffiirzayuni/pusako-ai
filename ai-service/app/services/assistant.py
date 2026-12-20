@@ -22,7 +22,7 @@ load_dotenv()
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:4b")
 ASSISTANT_TOP_K = 5
-OLLAMA_TIMEOUT = 300
+OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "300"))
 
 _SOURCE_CODE_PATTERN = re.compile(
     r"\b[A-Z][A-Z0-9]{0,7}-\d{1,4}\b",

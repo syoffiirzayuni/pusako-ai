@@ -6,10 +6,23 @@ from sqlalchemy.orm import Session
 from app.models.asset import Asset
 from app.models.person import Person
 from app.schemas.asset import AssetCreate, AssetUpdate
+from app.services.story_session import get_story_session
 
 
-def get_all_assets(db: Session):
-    return db.query(Asset).all()
+def get_all_assets(
+    db: Session,
+    sumber_informasi: str | None = None,
+    story_id: int | None = None,
+):
+    query = db.query(Asset)
+    if story_id is not None:
+        asset_ids = get_story_session(db, story_id)["asset_ids"]
+        if not asset_ids:
+            return []
+        query = query.filter(Asset.id.in_(asset_ids))
+    if sumber_informasi is not None:
+        query = query.filter(Asset.sumber_informasi == sumber_informasi)
+    return query.order_by(Asset.id.desc()).all()
 
 
 def get_asset_by_id(db: Session, asset_id: int):
