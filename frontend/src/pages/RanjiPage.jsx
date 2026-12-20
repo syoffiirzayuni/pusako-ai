@@ -4,20 +4,7 @@ import { Link } from 'react-router-dom'
 import { apiRequest } from '../services/apiClient'
 import { TranslatedUi } from '../i18n/LanguageContext'
 
-const initialMembers = [
-  { id: 'P-01', name: 'Siti Rahmah', relation: 'Nenek', detail: 'Suku Chaniago' },
-  { id: 'P-02', name: 'Nuraini', relation: 'Ibu', detail: 'Garis ibu' },
-  { id: 'P-03', name: 'Idris Dt. Rajo Nan Sati', relation: 'Mamak', detail: 'Mohon dicek', needsReview: true },
-  { id: 'P-04', name: 'Nisa', relation: 'Kemenakan', detail: 'Anak' },
-]
-
 const sampleStory = 'Nenek saya Siti Rahmah, suku Chaniago. Ibu saya Nuraini. Mamak saya Idris Dt. Rajo Nan Sati. Saya Nisa, anak Nuraini. Nenek dahulu mengurus Sawah Kaum di Banda Gadang. Kami juga punya Rumah Gadang Kaum dan Tanah Pusaka di Lurah.'
-
-const sampleAssets = [
-  { id: 'A-01', name: 'Sawah Kaum di Banda Gadang', type: '' },
-  { id: 'A-02', name: 'Rumah Gadang Kaum', type: '' },
-  { id: 'A-03', name: 'Tanah Pusaka di Lurah', type: '' },
-]
 
 function displayValue(value) {
   if (value == null) return ''
@@ -37,12 +24,19 @@ function mapExtractionDraft(draft) {
   const keluarga = result.keluarga ?? []
   const harta = result.harta ?? []
   const relationships = result.relationships ?? []
-  if (![keluarga, harta, relationships].every(Array.isArray)) {
-    throw new Error('Format keluarga, harta, atau relationships dari backend tidak valid.')
+  const clarificationQuestions = result.clarification_questions ?? []
+  if (![keluarga, harta, relationships, clarificationQuestions].every(Array.isArray)) {
+    throw new Error('Format hasil ekstraksi dari backend tidak valid.')
   }
 
   const summary = displayValue(result.summary).trim()
-  if (!keluarga.length && !harta.length && !relationships.length && !summary) {
+  if (
+    !keluarga.length
+    && !harta.length
+    && !relationships.length
+    && !clarificationQuestions.length
+    && !summary
+  ) {
     throw new Error('AI selesai memproses cerita, tetapi tidak menemukan data untuk ditampilkan. Periksa cerita lalu coba lagi.')
   }
 
@@ -52,7 +46,6 @@ function mapExtractionDraft(draft) {
     }
 
     const details = [
-      person.jenis_kelamin && `Jenis kelamin: ${person.jenis_kelamin}`,
       person.ibu && `Ibu: ${person.ibu}`,
       person.ayah && `Ayah: ${person.ayah}`,
     ].filter(Boolean)
@@ -65,6 +58,7 @@ function mapExtractionDraft(draft) {
       relationshipValue: person.hubungan || null,
       detail: details.join(' · ') || 'Detail belum disebut',
       gender: person.jenis_kelamin || '',
+      evidence: displayValue(person.evidence).trim(),
       needsReview: false,
     }
   })
@@ -78,6 +72,8 @@ function mapExtractionDraft(draft) {
       id: `A-${String(index + 1).padStart(2, '0')}`,
       name: asset.nama_aset,
       type: asset.jenis_aset || asset.kategori || '',
+      owner: displayValue(asset.pemilik_dilaporkan || asset.pemilik).trim(),
+      evidence: displayValue(asset.evidence).trim(),
     }
   })
 
@@ -90,10 +86,32 @@ function mapExtractionDraft(draft) {
     ) {
       throw new Error('Format relationships dari backend tidak valid.')
     }
-    return relationship
+    return {
+      ...relationship,
+      evidence: displayValue(relationship.evidence).trim(),
+    }
   })
 
-  return { members, assets, relationships: mappedRelationships, summary }
+  const mappedQuestions = clarificationQuestions.map((item) => {
+    if (typeof item === 'string' && item.trim()) {
+      return { question: item.trim(), reason: '' }
+    }
+    if (item && typeof item.question === 'string' && item.question.trim()) {
+      return {
+        question: item.question.trim(),
+        reason: displayValue(item.reason).trim(),
+      }
+    }
+    throw new Error('Format pertanyaan klarifikasi dari backend tidak valid.')
+  })
+
+  return {
+    members,
+    assets,
+    relationships: mappedRelationships,
+    clarificationQuestions: mappedQuestions,
+    summary,
+  }
 }
 
 function mapRanjiTree(nodes) {
@@ -230,13 +248,14 @@ function MemberDialog({ member, onClose, onSave }) {
 }
 
 function RanjiPage() {
-  const [members, setMembers] = useState(initialMembers)
-  const [assets, setAssets] = useState(sampleAssets)
+  const [members, setMembers] = useState([])
+  const [assets, setAssets] = useState([])
   const [relationships, setRelationships] = useState([])
+  const [clarificationQuestions, setClarificationQuestions] = useState([])
   const [summary, setSummary] = useState('')
-  const [story, setStory] = useState(sampleStory)
+  const [story, setStory] = useState('')
   const [extractedStory, setExtractedStory] = useState('')
-  const [interviewee, setInterviewee] = useState('Nuraini')
+  const [interviewee, setInterviewee] = useState('')
   const [dialog, setDialog] = useState(null)
   const [saved, setSaved] = useState(false)
   const [notice, setNotice] = useState('')
@@ -312,6 +331,7 @@ function RanjiPage() {
     setMembers([])
     setAssets([])
     setRelationships([])
+    setClarificationQuestions([])
     setSummary('')
     setSaved(false)
 
@@ -332,6 +352,7 @@ function RanjiPage() {
       setMembers(result.members)
       setAssets(result.assets)
       setRelationships(result.relationships)
+      setClarificationQuestions(result.clarificationQuestions)
       setSummary(result.summary)
       setDraftStatus(extractedDraft.status || 'menunggu_review')
       setExtractedStory(story.trim())
@@ -528,8 +549,8 @@ function RanjiPage() {
             <h1>Ranji kaum</h1>
             <p>Susun silsilah matrilineal dari cerita keluarga, lalu periksa kembali sebelum menyimpannya.</p>
             <div className="ranji-tags">
-              <span>Kaum Chaniago</span>
-              <span>Nagari Koto Gadang</span>
+              <span>Ranji keluarga</span>
+              <span>Data dari cerita</span>
             </div>
           </div>
           <span className="ranji-session-tag">
@@ -545,7 +566,7 @@ function RanjiPage() {
                     ? 'Pohon tersambung ke backend'
                   : hasAttemptedExtraction
                     ? 'Menunggu hasil backend'
-                    : 'Data demo · contoh awal'}
+                    : 'Masukkan cerita untuk mulai'}
           </span>
         </header>
 
@@ -562,9 +583,9 @@ function RanjiPage() {
                 <textarea onChange={(event) => {
                   setStory(event.target.value)
                   setSaved(false)
-                }} value={story} />
+                }} placeholder="Tuliskan cerita keluarga yang ingin disusun." value={story} />
               </label>
-              <p className="ranji-hint">Contoh cerita · dapat diedit</p>
+              <p className="ranji-hint">Sebutkan anggota keluarga dan hubungan yang diketahui.</p>
               <button className="ranji-voice-button" onClick={() => setShowVoiceHelp(true)} type="button">
                 <Mic2 aria-hidden="true" size={10} /> Rekam suara
               </button>
@@ -594,7 +615,7 @@ function RanjiPage() {
                       ? 'Memproses'
                       : hasAttemptedExtraction
                         ? 'Belum ada hasil'
-                        : 'Data demo'}
+                      : 'Belum diproses'}
                 </span>
               </div>
               <p className="ranji-section-description">
@@ -613,8 +634,21 @@ function RanjiPage() {
               <ul className="ranji-member-list">
                 {members.map((member) => (
                   <li key={member.id}>
-                    <span>{member.name}</span>
-                    <span>{member.relation}</span>
+                    <div className="ranji-member-heading">
+                      <span>{member.name}</span>
+                      <span>{member.relation}</span>
+                    </div>
+                    <p className="ranji-member-meta">
+                      Jenis kelamin: {member.gender || 'Belum diketahui'}
+                    </p>
+                    {member.detail && member.detail !== 'Detail belum disebut' && (
+                      <p className="ranji-member-meta">{member.detail}</p>
+                    )}
+                    {member.evidence && (
+                      <p className="ranji-member-evidence">
+                        <strong>Bukti:</strong> {member.evidence}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -633,16 +667,40 @@ function RanjiPage() {
                   <ul className="ranji-result-list">
                     {relationships.map((relationship, index) => (
                       <li key={`${relationship.person_1}-${relationship.person_2}-${index}`}>
-                        <strong>{relationship.person_1}</strong>
-                        <span>{relationship.relationship}</span>
-                        <strong>{relationship.person_2}</strong>
+                        <div className="ranji-relationship-line">
+                          <strong>{relationship.person_1}</strong>
+                          <span>{relationship.relationship}</span>
+                          <strong>{relationship.person_2}</strong>
+                        </div>
+                        {relationship.evidence && (
+                          <p className="ranji-member-evidence">
+                            <strong>Bukti:</strong> {relationship.evidence}
+                          </p>
+                        )}
                       </li>
                     ))}
                   </ul>
                 </div>
               )}
+              {hasLiveResults && (
+                <div className="ranji-result-block">
+                  <h3>Pertanyaan klarifikasi</h3>
+                  {clarificationQuestions.length > 0 ? (
+                    <ul className="ranji-result-list ranji-question-list">
+                      {clarificationQuestions.map((item, index) => (
+                        <li key={`${item.question}-${index}`}>
+                          <strong>{item.question}</strong>
+                          {item.reason && <p><strong>Alasan:</strong> {item.reason}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>Tidak ada pertanyaan klarifikasi.</p>
+                  )}
+                </div>
+              )}
               {!hasAttemptedExtraction && (
-                <p className="ranji-lineage">Contoh tampilan saja. Tekan “Susun Ranji” untuk meminta hasil dari backend.</p>
+                <p className="ranji-lineage">Hasil keluarga akan tampil setelah cerita diproses.</p>
               )}
               {hasAttemptedExtraction && !hasLiveResults && !loading && (
                 <p className="ranji-empty-result">Hasil AI belum tersedia. Periksa notifikasi, lalu kirim ulang cerita jika diperlukan.</p>
@@ -860,8 +918,20 @@ function RanjiPage() {
               <div className="ranji-asset-list">
                 {assets.map((asset) => (
                   <Link aria-label={`Lihat ${asset.name} di Harato Saya`} className="ranji-asset-row" key={asset.id} to="/harato">
-                    <span>{asset.name}</span>
-                    <span>{asset.type || asset.id}</span>
+                    <span className="ranji-asset-heading">
+                      <span className="ranji-asset-name">{asset.name}</span>
+                      <span className="ranji-asset-type">{asset.type || 'Jenis aset belum disebut'}</span>
+                    </span>
+                    {asset.owner && (
+                      <span className="ranji-asset-detail">
+                        <strong>Pemilik:</strong> {asset.owner}
+                      </span>
+                    )}
+                    {asset.evidence && (
+                      <span className="ranji-asset-detail">
+                        <strong>Bukti:</strong> {asset.evidence}
+                      </span>
+                    )}
                   </Link>
                 ))}
               </div>
@@ -869,7 +939,7 @@ function RanjiPage() {
                 <p className="ranji-empty-result">Tidak ada aset yang disebutkan dalam hasil ekstraksi.</p>
               )}
               {!hasAttemptedExtraction && (
-                <p className="ranji-assets-hint">Daftar ini hanya contoh dan bukan hasil pemrosesan AI.</p>
+                <p className="ranji-assets-hint">Hasil aset akan tampil setelah cerita diproses.</p>
               )}
               <p className="ranji-assets-hint">Asal, klasifikasi, dan relasi perlu ditinjau bersama keluarga.</p>
               <Link className="ranji-action-button ranji-primary-button ranji-assets-link" to="/harato">

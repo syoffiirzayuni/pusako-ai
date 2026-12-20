@@ -232,25 +232,28 @@ def test_extraction_draft_http_workflow_with_mocked_ai(
 
     calls = []
 
-    async def fake_extract_family_data(story):
+    async def fake_extract_ranji(story):
         calls.append(story)
         return {
             "keluarga": [
                 {
                     "nama": "Rina",
                     "jenis_kelamin": "Perempuan",
+                    "hubungan": "Pengguna",
                     "evidence": "Nama saya Rina"
                 }
             ],
             "harta": [],
             "relationships": [],
-            "reported_facts": [{"statement": "Keluarga memiliki sawah"}]
+            "summary": "Cerita keluarga Rina",
+            "clarification_questions": [],
+            "uncertain_points": []
         }
 
     monkeypatch.setattr(
         extraction_router,
-        "extract_family_data",
-        fake_extract_family_data
+        "extract_ranji",
+        fake_extract_ranji
     )
 
     invalid = api_client.post(
@@ -354,6 +357,85 @@ def test_extraction_draft_http_workflow_with_mocked_ai(
     assert api_client.delete(
         "/extraction-drafts/999999"
     ).status_code == 404
+
+
+def test_approved_parent_relationship_appears_in_ranji_tree(
+    api_client,
+    monkeypatch
+):
+    from app.routers import extraction as extraction_router
+    from app.services.ranji_ai import normalize_ranji_response
+
+    async def fake_extract_ranji(_story):
+        return normalize_ranji_response({
+            "summary": "Siti adalah ibu Rina.",
+            "people": [
+                {
+                    "name": "Siti",
+                    "gender": "perempuan",
+                    "relationship_to_user": "Ibu",
+                    "evidence": "Ibu saya bernama Siti."
+                },
+                {
+                    "name": "Rina",
+                    "gender": "perempuan",
+                    "relationship_to_user": "Pengguna",
+                    "evidence": "Nama saya Rina."
+                }
+            ],
+            "assets": [],
+            "relationships": [
+                {
+                    "person_1": "Siti",
+                    "person_2": "Rina",
+                    "relationship": "anak",
+                    "evidence": "Ibu saya bernama Siti."
+                }
+            ],
+            "clarification_questions": [],
+            "uncertain_points": []
+        })
+
+    monkeypatch.setattr(
+        extraction_router,
+        "extract_ranji",
+        fake_extract_ranji
+    )
+
+    draft = api_client.post(
+        "/extraction-drafts/",
+        json={"cerita": "Ibu saya bernama Siti. Nama saya Rina."}
+    ).json()
+    draft_id = draft["id"]
+
+    extracted = api_client.post(
+        f"/extraction-drafts/{draft_id}/extract"
+    )
+    assert extracted.status_code == 200
+    assert extracted.json()["hasil_ekstraksi"]["keluarga"][1]["evidence"] == (
+        "Nama saya Rina."
+    )
+
+    mapping = api_client.put(
+        f"/extraction-drafts/{draft_id}/person-mapping",
+        json={
+            "pemetaan_person": {
+                "Siti": {"aksi": "buat_baru", "jenis_kelamin": "Perempuan"},
+                "Rina": {"aksi": "buat_baru", "jenis_kelamin": "Perempuan"}
+            }
+        }
+    )
+    assert mapping.status_code == 200
+    approved = api_client.post(
+        f"/extraction-drafts/{draft_id}/approve"
+    )
+    assert approved.status_code == 200
+
+    tree = api_client.get("/ranji/tree")
+    assert tree.status_code == 200
+    root = tree.json()["data"][0]
+    assert root["nama"] == "Siti"
+    assert [child["nama"] for child in root["anak"]] == ["Rina"]
 
 
 def test_stateless_ai_extract_returns_result_without_database(

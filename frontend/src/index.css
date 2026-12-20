@@ -2283,9 +2283,7 @@ main:not(.home-page) {
 }
 
 .ranji-member-list li {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  display: block;
   border-bottom: 1px solid #f0e8dd;
   padding: 8px 0;
   color: #3e342f;
@@ -2293,9 +2291,28 @@ main:not(.home-page) {
   line-height: 1.45;
 }
 
-.ranji-member-list li span:last-child {
+.ranji-member-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ranji-member-heading span:last-child {
   color: #887b70;
   text-align: right;
+}
+
+.ranji-member-meta,
+.ranji-member-evidence {
+  margin: 4px 0 0;
+  color: #746a61;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ranji-member-evidence strong {
+  color: #6d2d3e;
 }
 
 .ranji-lineage {
@@ -2670,26 +2687,44 @@ main:not(.home-page) {
 }
 
 .ranji-asset-row {
-  display: flex;
-  min-height: 40px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  display: block;
+  padding: 8px 0;
   border-bottom: 1px solid #f0e8dd;
   color: #423832;
   font-size: 13px;
   text-decoration: none;
 }
 
-.ranji-asset-row:hover > span:first-child {
-  color: #762d40;
-  text-decoration: underline;
+.ranji-asset-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
-.ranji-asset-row span:last-child {
+.ranji-asset-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ranji-asset-type {
   flex: 0 0 auto;
   color: #9a8d7f;
   font-size: 12px;
+}
+
+.ranji-asset-detail {
+  display: block;
+  margin-top: 4px;
+  color: #8b7e71;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ranji-asset-row:hover .ranji-asset-name {
+  color: #762d40;
+  text-decoration: underline;
 }
 
 .ranji-assets-hint {
@@ -2778,6 +2813,27 @@ main:not(.home-page) {
 
 .ranji-result-list li span {
   color: #876847;
+}
+
+.ranji-relationship-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.ranji-result-list li > p {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  color: #746a61;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.ranji-question-list li {
+  display: block;
+  border-bottom: 1px solid #f0e8dd;
+  padding-bottom: 7px;
 }
 
 .ranji-review-actions {

@@ -583,6 +583,38 @@ def validate_saved_person_mapping(db, db_draft, result):
 # =====================================
 
 def link_family_relationships(result, person_objects):
+    def assign_parent_link(parent, child):
+        if parent.id == child.id:
+            raise HTTPException(
+                400,
+                "Seseorang tidak dapat menjadi orang tua bagi dirinya sendiri"
+            )
+
+        if parent.jenis_kelamin == "Perempuan":
+            parent_field = "ibu_id"
+            parent_label = "ibu"
+        elif parent.jenis_kelamin == "Laki-laki":
+            parent_field = "ayah_id"
+            parent_label = "ayah"
+        else:
+            raise HTTPException(
+                400,
+                f"Jenis kelamin Person {parent.nama} perlu dikonfirmasi"
+            )
+
+        existing_parent_id = getattr(child, parent_field)
+        if existing_parent_id is not None and existing_parent_id != parent.id:
+            raise HTTPException(
+                409,
+                (
+                    f"Hubungan {parent_label} {child.nama} sudah terdaftar "
+                    "dan berbeda dengan hasil ekstraksi. "
+                    "Perlu konfirmasi sebelum mengubahnya."
+                )
+            )
+
+        setattr(child, parent_field, parent.id)
+
     family_map = {
         person.nama.strip().casefold(): person
         for person in result.keluarga
@@ -652,6 +684,19 @@ def link_family_relationships(result, person_objects):
                 )
 
             person.ayah_id = father.id
+
+    for relationship in result.relationships:
+        if relationship.relationship.strip().casefold() != "anak":
+            continue
+
+        parent = person_objects.get(
+            relationship.person_1.strip().casefold()
+        )
+        child = person_objects.get(
+            relationship.person_2.strip().casefold()
+        )
+        if parent is not None and child is not None:
+            assign_parent_link(parent, child)
 
 
 # =====================================

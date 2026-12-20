@@ -51,6 +51,14 @@ GET http://127.0.0.1:8081/health
 Ekstraksi cerita:
 POST http://127.0.0.1:8081/api/v1/extraction
 
+Penyusunan Ranji:
+POST http://127.0.0.1:8081/api/v1/ranji
+
+Backend memanggil endpoint Ranji tersebut untuk memproses cerita melalui
+Ollama. Atur `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, dan
+`OLLAMA_TIMEOUT_SECONDS` pada `.env` AI Service; atur `AI_SERVICE_URL` dan
+`AI_SERVICE_TIMEOUT_SECONDS` pada `.env` backend.
+
 ## Ekstraksi Referensi untuk Knowledge Base
 
 Pipeline ini membaca setiap PDF dan DOCX di `knowledge_base/reference/`

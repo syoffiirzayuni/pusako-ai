@@ -24,7 +24,7 @@ from app.crud.extraction import (
     save_extraction_person_mapping
 )
 
-from app.services.ollama import extract_family_data
+from app.services.ranji_ai import extract_ranji
 
 
 router = APIRouter(
@@ -115,14 +115,17 @@ async def run_ai_extraction(
         )
 
     try:
-        # Jalankan ekstraksi menggunakan Qwen3:4B
-        hasil = await extract_family_data(draft.cerita)
-
+        hasil = await extract_ranji(draft.cerita)
     except RuntimeError as e:
         raise HTTPException(
             status_code=502,
             detail=f"Gagal melakukan ekstraksi AI: {str(e)}"
-        )
+        ) from e
+    except ValueError as e:
+        raise HTTPException(
+            status_code=422,
+            detail=str(e)
+        ) from e
 
     # Simpan hasil AI ke Extraction Draft
     # Tidak langsung menyimpan ke tabel Person atau Asset

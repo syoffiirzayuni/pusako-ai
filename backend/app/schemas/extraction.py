@@ -152,6 +152,7 @@ class ExtractedAsset(BaseModel):
     lokasi: Optional[str] = None
     deskripsi: Optional[str] = None
     pemilik: Optional[str] = None
+    pemilik_dilaporkan: Optional[str] = None
     asal_usul: Optional[Any] = None
     pengelola: Optional[str] = None
     evidence: Optional[Any] = None
